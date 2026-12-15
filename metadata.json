@@ -1,0 +1,6 @@
+{
+  "name": "Minik Zekâ",
+  "description": "2-6 yaş çocuklar için yapay zekâ destekli Türkçe erken çocukluk eğitim uygulaması.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

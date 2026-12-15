@@ -1,0 +1,13 @@
+<resources>
+    <string name="app_name">Minik Zekâ</string>
+    <string name="minik_character_cd">Minik yapay zekâ öğretmeni</string>
+    <string name="welcome_banner_cd">Güneşli gökkuşağı çayırı illüstrasyonu</string>
+    <string name="reward_trophy_cd">Yıldız ödül kupası</string>
+    <string name="btn_start">Başlayalım</string>
+    <string name="btn_back">Geri dön</string>
+    <string name="btn_listen">Dinle</string>
+    <string name="btn_speak">Konuş</string>
+    <string name="parent_panel_title">Ebeveyn Paneli</string>
+    <string name="mic_permission_title">Mikrofon İzni Gerekli</string>
+    <string name="mic_permission_desc">Minik ile sesli konuşabilmek ve kelimeleri tekrar edebilmek için mikrofon iznine ihtiyacımız var. Ses kayıtları kesinlikle saklanmaz.</string>
+</resources>

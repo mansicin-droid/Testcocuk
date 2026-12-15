@@ -1,0 +1,438 @@
+package com.example
+
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import com.example.ai.configureAppCheck
+import com.example.ui.components.BadgeCelebrationDialog
+import com.example.ui.components.ParentMicConsentDialog
+import com.example.ui.components.ScreenTimeExceededOverlay
+import com.example.ui.screens.AgeSelectionScreen
+import com.example.ui.screens.AnimalsScreen
+import com.example.ui.screens.ColorsShapesScreen
+import com.example.ui.screens.GamesScreen
+import com.example.ui.screens.HomeScreen
+import com.example.ui.screens.NumbersScreen
+import com.example.ui.screens.ParentPanelScreen
+import com.example.ui.screens.SpeakingWordsScreen
+import com.example.ui.screens.SplashWelcomeScreen
+import com.example.ui.screens.TalkToMinikScreen
+import com.example.ui.theme.MinikZekaTheme
+import kotlinx.coroutines.launch
+
+object Routes {
+    const val WELCOME = "welcome"
+    const val AGE_SELECT = "age_select"
+    const val HOME = "home"
+    const val NUMBERS = "numbers"
+    const val SPEAKING = "speaking"
+    const val COLORS_SHAPES = "colors_shapes"
+    const val ANIMALS = "animals"
+    const val GAMES = "games"
+    const val TALK_MINIK = "talk_minik"
+    const val PARENT_PANEL = "parent_panel"
+}
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+
+        // STEP 1: Configure Firebase App Check with launch intent before any UI or ViewModels
+        configureAppCheck(this, intent)
+
+        enableEdgeToEdge()
+        setContent {
+            MinikZekaTheme {
+                MinikZekaApp()
+            }
+        }
+    }
+}
+
+@Composable
+fun MinikZekaApp(
+    viewModel: MinikViewModel = viewModel()
+) {
+    val context = LocalContext.current
+    val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    val progress by viewModel.progress.collectAsStateWithLifecycle()
+    val isOnline by viewModel.isOnline.collectAsStateWithLifecycle()
+    val isSpeaking by viewModel.isSpeaking.collectAsStateWithLifecycle()
+    val speechState by viewModel.speechState.collectAsStateWithLifecycle()
+    val rmsLevel by viewModel.rmsLevel.collectAsStateWithLifecycle()
+    val partialTranscript by viewModel.partialTranscript.collectAsStateWithLifecycle()
+    val newlyUnlockedBadge by viewModel.newlyUnlockedBadge.collectAsStateWithLifecycle()
+    val chatMessages by viewModel.chatMessages.collectAsStateWithLifecycle()
+    val chatAiState by viewModel.chatAiState.collectAsStateWithLifecycle()
+    val liveVoiceState by viewModel.liveVoiceState.collectAsStateWithLifecycle()
+
+    val currentBackStack by navController.currentBackStackEntryAsState()
+    val currentRoute = currentBackStack?.destination?.route
+
+    LaunchedEffect(currentRoute) {
+        viewModel.setUsageTrackingPaused(currentRoute == Routes.PARENT_PANEL)
+        viewModel.clearSpeechState()
+        viewModel.stopSpeaking()
+    }
+
+    // Mic Permission + Parental Consent Orchestration
+    var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var showParentMicConsentDialog by remember { mutableStateOf(false) }
+
+    val micPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            pendingMicAction?.invoke()
+        } else {
+            scope.launch {
+                snackbarHostState.showSnackbar("Mikrofon izni verilmedi. Dokunarak oynamaya devam edebilirsin!")
+            }
+        }
+        pendingMicAction = null
+    }
+
+    fun requestMicAction(isChatOrSpeakingModule: Boolean, action: () -> Unit) {
+        if (!viewModel.canUseMicFor(isChatOrSpeakingModule)) {
+            scope.launch {
+                snackbarHostState.showSnackbar("Mikrofon Ebeveyn Paneli üzerinden bu etkinlik için kapalı.")
+            }
+            return
+        }
+        if (!progress.settings.micConsentGrantedByParent) {
+            pendingMicAction = action
+            showParentMicConsentDialog = true
+            return
+        }
+        val hasAudioPerm = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO
+        ) == PackageManager.PERMISSION_GRANTED
+        if (hasAudioPerm) {
+            action()
+        } else {
+            pendingMicAction = action
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier.fillMaxSize(),
+        contentWindowInsets = WindowInsets.safeDrawing,
+        snackbarHost = { SnackbarHost(hostState = snackbarHostState) }
+    ) { innerPadding ->
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(innerPadding)
+        ) {
+            val startDestination = remember {
+                if (progress.settings.hasCompletedOnboarding) Routes.HOME else Routes.WELCOME
+            }
+
+            NavHost(
+                navController = navController,
+                startDestination = startDestination
+            ) {
+                composable(Routes.WELCOME) {
+                    SplashWelcomeScreen(
+                        isSpeaking = isSpeaking,
+                        onSpeakGreeting = {
+                            viewModel.speak("Merhaba! Ben Minik. Birlikte sayıları ve kelimeleri eğlenerek öğrenelim!")
+                        },
+                        onContinueClick = {
+                            navController.navigate(Routes.AGE_SELECT)
+                        }
+                    )
+                }
+
+                composable(Routes.AGE_SELECT) {
+                    AgeSelectionScreen(
+                        currentAge = progress.settings.selectedAgeGroup,
+                        isSpeaking = isSpeaking,
+                        onSpeakPrompt = { viewModel.speak(it) },
+                        onAgeSelected = { age ->
+                            viewModel.selectAgeGroup(age)
+                            navController.navigate(Routes.HOME) {
+                                popUpTo(Routes.WELCOME) { inclusive = true }
+                            }
+                        }
+                    )
+                }
+
+                composable(Routes.HOME) {
+                    HomeScreen(
+                        progress = progress,
+                        isOnline = isOnline,
+                        isSpeaking = isSpeaking,
+                        onSpeakMessage = { viewModel.speak(it) },
+                        onNumbersClick = { navController.navigate(Routes.NUMBERS) },
+                        onSpeakingClick = { navController.navigate(Routes.SPEAKING) },
+                        onColorsShapesClick = { navController.navigate(Routes.COLORS_SHAPES) },
+                        onAnimalsClick = { navController.navigate(Routes.ANIMALS) },
+                        onGamesClick = { navController.navigate(Routes.GAMES) },
+                        onTalkToMinikClick = { navController.navigate(Routes.TALK_MINIK) },
+                        onParentPanelClick = { navController.navigate(Routes.PARENT_PANEL) },
+                        onChangeAgeClick = { navController.navigate(Routes.AGE_SELECT) }
+                    )
+                }
+
+                composable(Routes.NUMBERS) {
+                    NumbersScreen(
+                        stars = progress.settings.totalStars,
+                        maxUnlockedStage = progress.settings.maxUnlockedNumberStage,
+                        isSpeaking = isSpeaking,
+                        speechState = speechState,
+                        rmsLevel = rmsLevel,
+                        partialTranscript = partialTranscript,
+                        canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = true),
+                        isAutoListenReady = viewModel.isMicReadyWithoutPrompt(isChatOrSpeakingModule = true),
+                        onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
+                        onStopAllVoice = {
+                            viewModel.stopSpeaking()
+                            viewModel.stopSpeechCapture()
+                        },
+                        onRequestMicListen = { onRecognized ->
+                            requestMicAction(isChatOrSpeakingModule = true) {
+                                viewModel.startSpeechCapture(onRecognized)
+                            }
+                        },
+                        onEvaluateWithMinik = { ctx, exp, spoken, ok, fallback, cb, onDone ->
+                            viewModel.evaluateSpokenAnswerWithMinik(ctx, exp, spoken, ok, fallback, cb, onDone)
+                        },
+                        onNumberLearned = { num ->
+                            viewModel.recordLearned("num_$num", "number", "$num", awardStar = true)
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.SPEAKING) {
+                    SpeakingWordsScreen(
+                        stars = progress.settings.totalStars,
+                        isSpeaking = isSpeaking,
+                        speechState = speechState,
+                        rmsLevel = rmsLevel,
+                        partialTranscript = partialTranscript,
+                        canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = true),
+                        isAutoListenReady = viewModel.isMicReadyWithoutPrompt(isChatOrSpeakingModule = true),
+                        onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
+                        onStopAllVoice = {
+                            viewModel.stopSpeaking()
+                            viewModel.stopSpeechCapture()
+                        },
+                        onRequestMicListen = { onRecognized ->
+                            requestMicAction(isChatOrSpeakingModule = true) {
+                                viewModel.startSpeechCapture(onRecognized)
+                            }
+                        },
+                        onEvaluateWithMinik = { ctx, exp, spoken, ok, fallback, cb, onDone ->
+                            viewModel.evaluateSpokenAnswerWithMinik(ctx, exp, spoken, ok, fallback, cb, onDone)
+                        },
+                        onWordLearned = { word ->
+                            viewModel.recordLearned("word_${word.lowercase()}", "word", word, awardStar = true)
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.COLORS_SHAPES) {
+                    ColorsShapesScreen(
+                        stars = progress.settings.totalStars,
+                        isSpeaking = isSpeaking,
+                        speechState = speechState,
+                        rmsLevel = rmsLevel,
+                        partialTranscript = partialTranscript,
+                        canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = false),
+                        isAutoListenReady = viewModel.isMicReadyWithoutPrompt(isChatOrSpeakingModule = false),
+                        onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
+                        onStopAllVoice = {
+                            viewModel.stopSpeaking()
+                            viewModel.stopSpeechCapture()
+                        },
+                        onRequestMicListen = { onRecognized ->
+                            requestMicAction(isChatOrSpeakingModule = false) {
+                                viewModel.startSpeechCapture(onRecognized)
+                            }
+                        },
+                        onEvaluateWithMinik = { ctx, exp, spoken, ok, fallback, cb, onDone ->
+                            viewModel.evaluateSpokenAnswerWithMinik(ctx, exp, spoken, ok, fallback, cb, onDone)
+                        },
+                        onColorOrShapeLearned = { id, cat, label ->
+                            viewModel.recordLearned(id, cat, label, awardStar = true)
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.ANIMALS) {
+                    AnimalsScreen(
+                        stars = progress.settings.totalStars,
+                        isSpeaking = isSpeaking,
+                        speechState = speechState,
+                        rmsLevel = rmsLevel,
+                        partialTranscript = partialTranscript,
+                        canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = false),
+                        isAutoListenReady = viewModel.isMicReadyWithoutPrompt(isChatOrSpeakingModule = false),
+                        onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
+                        onStopAllVoice = {
+                            viewModel.stopSpeaking()
+                            viewModel.stopSpeechCapture()
+                        },
+                        onPlayAnimalSound = { viewModel.playAnimalSound(it) },
+                        onRequestMicListen = { onRecognized ->
+                            requestMicAction(isChatOrSpeakingModule = false) {
+                                viewModel.startSpeechCapture(onRecognized)
+                            }
+                        },
+                        onEvaluateWithMinik = { ctx, exp, spoken, ok, fallback, cb, onDone ->
+                            viewModel.evaluateSpokenAnswerWithMinik(ctx, exp, spoken, ok, fallback, cb, onDone)
+                        },
+                        onAnimalLearned = { id, name ->
+                            viewModel.recordLearned(id, "animal", name, awardStar = true)
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.GAMES) {
+                    GamesScreen(
+                        stars = progress.settings.totalStars,
+                        isSpeaking = isSpeaking,
+                        speechState = speechState,
+                        rmsLevel = rmsLevel,
+                        partialTranscript = partialTranscript,
+                        canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = false),
+                        isAutoListenReady = viewModel.isMicReadyWithoutPrompt(isChatOrSpeakingModule = false),
+                        onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
+                        onStopAllVoice = {
+                            viewModel.stopSpeaking()
+                            viewModel.stopSpeechCapture()
+                        },
+                        onPlayAnimalSound = { viewModel.playAnimalSound(it) },
+                        onRequestMicListen = { onRecognized ->
+                            requestMicAction(isChatOrSpeakingModule = false) {
+                                viewModel.startSpeechCapture(onRecognized)
+                            }
+                        },
+                        onGameCompleted = { gameId, title ->
+                            viewModel.recordLearned("game_$gameId", "game", title, awardStar = true)
+                        },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.TALK_MINIK) {
+                    TalkToMinikScreen(
+                        stars = progress.settings.totalStars,
+                        isOnline = isOnline,
+                        isSpeaking = isSpeaking,
+                        speechState = speechState,
+                        rmsLevel = rmsLevel,
+                        partialTranscript = partialTranscript,
+                        canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = true),
+                        chatMessages = chatMessages,
+                        chatAiState = chatAiState,
+                        liveVoiceState = liveVoiceState,
+                        onSpeak = { viewModel.speak(it) },
+                        onRequestMicListen = { onRecognized ->
+                            requestMicAction(isChatOrSpeakingModule = true) {
+                                viewModel.startSpeechCapture(onRecognized)
+                            }
+                        },
+                        onSendChatMessage = { viewModel.sendChatMessageToMinik(it) },
+                        onToggleLiveVoice = {
+                            requestMicAction(isChatOrSpeakingModule = true) {
+                                viewModel.toggleLiveVoiceConversation()
+                            }
+                        },
+                        onStopLiveVoice = { viewModel.stopLiveVoiceConversation() },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+
+                composable(Routes.PARENT_PANEL) {
+                    ParentPanelScreen(
+                        progress = progress,
+                        onUpdateAgeGroup = { viewModel.selectAgeGroup(it) },
+                        onUpdateScreenLimit = { viewModel.updateScreenLimit(it) },
+                        onUpdateMicPolicy = { viewModel.updateMicPolicy(it) },
+                        onUpdateMicConsent = { viewModel.grantParentMicConsent(it) },
+                        onResetProgress = { viewModel.resetAllProgress() },
+                        onBack = { navController.popBackStack() }
+                    )
+                }
+            }
+
+            if (progress.isScreenTimeExceeded && currentRoute != Routes.PARENT_PANEL) {
+                ScreenTimeExceededOverlay(
+                    minutesUsed = progress.minutesUsedToday,
+                    limitMinutes = progress.settings.dailyScreenLimitMinutes,
+                    onOpenParentPanel = { navController.navigate(Routes.PARENT_PANEL) }
+                )
+            }
+        }
+    }
+
+    if (showParentMicConsentDialog) {
+        ParentMicConsentDialog(
+            onApprove = {
+                showParentMicConsentDialog = false
+                viewModel.grantParentMicConsent(true)
+                val hasAudioPerm = ContextCompat.checkSelfPermission(
+                    context,
+                    Manifest.permission.RECORD_AUDIO
+                ) == PackageManager.PERMISSION_GRANTED
+                if (hasAudioPerm) {
+                    pendingMicAction?.invoke()
+                    pendingMicAction = null
+                } else {
+                    micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+                }
+            },
+            onDecline = {
+                showParentMicConsentDialog = false
+                pendingMicAction = null
+            }
+        )
+    }
+
+    newlyUnlockedBadge?.let { badge ->
+        BadgeCelebrationDialog(
+            badge = badge,
+            onDismiss = { viewModel.dismissBadgeDialog() }
+        )
+    }
+}
