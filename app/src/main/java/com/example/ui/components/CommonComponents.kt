@@ -53,8 +53,10 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.audio.SpeechRecognitionState
 import com.example.data.BadgeItem
 import com.example.ui.theme.CoralJoy
+import com.example.ui.theme.CoralJoyContainer
 import com.example.ui.theme.InkSlate
 import com.example.ui.theme.MinikTurquoise
 import com.example.ui.theme.MinikTurquoiseContainer
@@ -396,6 +398,28 @@ fun ScreenTimeExceededOverlay(
                     Text("Ebeveyn Süre Ayarı", style = MaterialTheme.typography.labelLarge)
                 }
             }
+        }
+    }
+}
+
+@Composable
+fun SpeechErrorBanner(
+    speechState: SpeechRecognitionState,
+    modifier: Modifier = Modifier
+) {
+    if (speechState is SpeechRecognitionState.Error) {
+        Surface(
+            shape = RoundedCornerShape(16.dp),
+            color = CoralJoyContainer,
+            modifier = modifier.fillMaxWidth()
+        ) {
+            Text(
+                text = speechState.message,
+                style = MaterialTheme.typography.bodyMedium,
+                color = CoralJoy,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+            )
         }
     }
 }

@@ -65,6 +65,7 @@ import com.example.ui.components.KidVoiceButton
 import com.example.ui.components.ListeningWaveBar
 import com.example.ui.components.MinikSpeechCard
 import com.example.ui.components.MinikTopBar
+import com.example.ui.components.SpeechErrorBanner
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.PI
@@ -457,6 +458,7 @@ fun ColorsShapesScreen(
                             rmsLevel = rmsLevel,
                             partialText = partialTranscript
                         )
+                        SpeechErrorBanner(speechState = speechState)
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),

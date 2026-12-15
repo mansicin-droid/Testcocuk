@@ -58,6 +58,8 @@ data class ChatMessage(
 class MinikAiRepository {
 
     private val ttsAudioCache = LruCache<String, ByteArray>(48)
+    @Volatile
+    private var neuralTtsDisabledForSession = false
 
     private fun buildSystemInstruction(ageGroup: AgeGroup): Content {
         val levelDesc = when (ageGroup) {
@@ -187,7 +189,7 @@ class MinikAiRepository {
     @OptIn(PublicPreviewAPI::class)
     suspend fun synthesizeTurkishSpeech(text: String): ByteArray? {
         val clean = text.trim()
-        if (clean.isEmpty()) return null
+        if (clean.isEmpty() || neuralTtsDisabledForSession) return null
 
         ttsAudioCache.get(clean)?.let { return it }
 
@@ -201,20 +203,25 @@ class MinikAiRepository {
         }
 
         val audioBytes = try {
-            withTimeout(4_500L) {
+            withTimeout(2_500L) {
                 val res = primaryTtsModel.generateContent(prompt)
-                val part = res.candidates.firstOrNull()?.content?.parts?.firstOrNull()
-                (part as? InlineDataPart)?.inlineData
+                val part = res.candidates.firstOrNull()?.content?.parts?.firstOrNull() as? InlineDataPart
+                part?.let { ensurePlayableWav(it.inlineData, it.mimeType) }
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            if (!isTransientAiFailure(e) && e !is TimeoutCancellationException) {
+                Log.w(TAG, "Gemini TTS rejected (e.g. App Check on unsigned/debug build), switching to instant local TTS", e)
+                neuralTtsDisabledForSession = true
+                return null
+            }
             Log.w(TAG, "Primary Gemini TTS unavailable, trying fallback TTS", e)
             try {
-                withTimeout(5_500L) {
+                withTimeout(3_000L) {
                     val res = fallbackTtsModel.generateContent(prompt)
-                    val part = res.candidates.firstOrNull()?.content?.parts?.firstOrNull()
-                    (part as? InlineDataPart)?.inlineData
+                    val part = res.candidates.firstOrNull()?.content?.parts?.firstOrNull() as? InlineDataPart
+                    part?.let { ensurePlayableWav(it.inlineData, it.mimeType) }
                 }
             } catch (e2: CancellationException) {
                 throw e2
@@ -228,6 +235,68 @@ class MinikAiRepository {
             ttsAudioCache.put(clean, audioBytes)
         }
         return audioBytes
+    }
+
+    private fun ensurePlayableWav(bytes: ByteArray, mimeType: String?): ByteArray? {
+        if (bytes.isEmpty()) return null
+        val isRiffWav = bytes.size >= 12 &&
+            bytes[0] == 'R'.code.toByte() &&
+            bytes[1] == 'I'.code.toByte() &&
+            bytes[2] == 'F'.code.toByte() &&
+            bytes[3] == 'F'.code.toByte()
+        if (isRiffWav) return bytes
+
+        val lowerMime = mimeType.orEmpty().lowercase()
+        // If another encoded container (MP3/OGG/AAC) was returned directly, pass through
+        if ("mpeg" in lowerMime || "mp3" in lowerMime || "ogg" in lowerMime || "aac" in lowerMime) {
+            return bytes
+        }
+
+        // Gemini TTS commonly returns raw 16-bit signed little-endian mono PCM (e.g. audio/L16;codec=pcm;rate=24000)
+        val sampleRate = Regex("rate=(\\d+)").find(lowerMime)?.groupValues?.getOrNull(1)?.toIntOrNull()
+            ?: 24_000
+        return wrapPcm16MonoAsWav(bytes, sampleRate)
+    }
+
+    private fun wrapPcm16MonoAsWav(pcmBytes: ByteArray, sampleRate: Int): ByteArray {
+        val channels = 1
+        val bitsPerSample = 16
+        val byteRate = sampleRate * channels * bitsPerSample / 8
+        val blockAlign = channels * bitsPerSample / 8
+        val dataSize = pcmBytes.size
+        val chunkSize = 36 + dataSize
+
+        val out = ByteArray(44 + dataSize)
+        // RIFF header
+        out[0] = 'R'.code.toByte(); out[1] = 'I'.code.toByte(); out[2] = 'F'.code.toByte(); out[3] = 'F'.code.toByte()
+        writeIntLE(out, 4, chunkSize)
+        out[8] = 'W'.code.toByte(); out[9] = 'A'.code.toByte(); out[10] = 'V'.code.toByte(); out[11] = 'E'.code.toByte()
+        // fmt subchunk
+        out[12] = 'f'.code.toByte(); out[13] = 'm'.code.toByte(); out[14] = 't'.code.toByte(); out[15] = ' '.code.toByte()
+        writeIntLE(out, 16, 16) // PCM subchunk size
+        writeShortLE(out, 20, 1) // AudioFormat = 1 (PCM)
+        writeShortLE(out, 22, channels)
+        writeIntLE(out, 24, sampleRate)
+        writeIntLE(out, 28, byteRate)
+        writeShortLE(out, 32, blockAlign)
+        writeShortLE(out, 34, bitsPerSample)
+        // data subchunk
+        out[36] = 'd'.code.toByte(); out[37] = 'a'.code.toByte(); out[38] = 't'.code.toByte(); out[39] = 'a'.code.toByte()
+        writeIntLE(out, 40, dataSize)
+        pcmBytes.copyInto(out, destinationOffset = 44)
+        return out
+    }
+
+    private fun writeIntLE(buf: ByteArray, offset: Int, value: Int) {
+        buf[offset] = (value and 0xFF).toByte()
+        buf[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+        buf[offset + 2] = ((value ushr 16) and 0xFF).toByte()
+        buf[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+    }
+
+    private fun writeShortLE(buf: ByteArray, offset: Int, value: Int) {
+        buf[offset] = (value and 0xFF).toByte()
+        buf[offset + 1] = ((value ushr 8) and 0xFF).toByte()
     }
 
     suspend fun streamTeacherReply(

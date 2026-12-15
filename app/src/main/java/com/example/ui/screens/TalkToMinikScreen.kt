@@ -58,6 +58,7 @@ import com.example.ui.components.ListeningWaveBar
 import com.example.ui.components.MinikMascot
 import com.example.ui.components.MinikTopBar
 import com.example.ui.components.OfflineNoticeBanner
+import com.example.ui.components.SpeechErrorBanner
 import com.example.ui.theme.CoralJoy
 import com.example.ui.theme.CoralJoyContainer
 import com.example.ui.theme.GrassGreen
@@ -302,6 +303,7 @@ fun TalkToMinikScreen(
                 rmsLevel = rmsLevel,
                 partialText = partialTranscript
             )
+            SpeechErrorBanner(speechState = speechState)
 
             // Quick kid-friendly prompt chips
             FlowRow(

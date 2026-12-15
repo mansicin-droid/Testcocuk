@@ -147,8 +147,13 @@ class AnimalSoundPlayer {
                 sampleRate,
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
-            )
-            val bufferSize = maxOf(minBuffer, samples.size * 2)
+            ).coerceAtLeast(samples.size * 2)
+            val paddedSamples = if (samples.size * 2 < minBuffer) {
+                samples.copyOf(minBuffer / 2)
+            } else {
+                samples
+            }
+            val bufferSize = maxOf(minBuffer, paddedSamples.size * 2)
             val track = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
@@ -167,9 +172,9 @@ class AnimalSoundPlayer {
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
 
-            track.write(samples, 0, samples.size)
+            track.write(paddedSamples, 0, paddedSamples.size)
             track.play()
-            val durationMs = (samples.size * 1000L) / sampleRate + 120L
+            val durationMs = (samples.size * 1000L) / sampleRate + 150L
             Thread.sleep(durationMs)
             track.stop()
             track.release()

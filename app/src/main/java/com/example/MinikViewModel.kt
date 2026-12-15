@@ -65,6 +65,7 @@ class MinikViewModel(application: Application) : AndroidViewModel(application) {
     val speechState: StateFlow<SpeechRecognitionState> = voiceEngine.speechState
     val rmsLevel: StateFlow<Float> = voiceEngine.rmsLevel
     val partialTranscript: StateFlow<String> = voiceEngine.partialTranscript
+    val systemSpeechFallbackRequests = voiceEngine.systemSpeechFallbackRequests
 
     private val _isOnline = MutableStateFlow(progressRepository.isOnline())
     val isOnline: StateFlow<Boolean> = _isOnline.asStateFlow()
@@ -149,7 +150,11 @@ class MinikViewModel(application: Application) : AndroidViewModel(application) {
             }
 
             if (wavBytes != null) {
-                voiceEngine.playWavBytes(wavBytes, onFinished)
+                voiceEngine.playWavBytes(
+                    wavBytes = wavBytes,
+                    onPlaybackFailed = { voiceEngine.speakLocalTts(clean, onFinished) },
+                    onFinished = onFinished
+                )
             } else {
                 voiceEngine.speakLocalTts(clean, onFinished)
             }
@@ -203,6 +208,12 @@ class MinikViewModel(application: Application) : AndroidViewModel(application) {
     fun clearSpeechState() {
         voiceEngine.clearSpeechState()
     }
+
+    fun deliverExternalSpeechResult(text: String) {
+        voiceEngine.deliverExternalSpeechResult(text)
+    }
+
+    fun buildSystemSpeechIntent() = voiceEngine.buildSystemSpeechIntent()
 
     fun selectAgeGroup(ageGroup: AgeGroup) {
         viewModelScope.launch {

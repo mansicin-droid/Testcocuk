@@ -60,6 +60,7 @@ import com.example.ui.components.KidVoiceButton
 import com.example.ui.components.ListeningWaveBar
 import com.example.ui.components.MinikSpeechCard
 import com.example.ui.components.MinikTopBar
+import com.example.ui.components.SpeechErrorBanner
 import com.example.ui.theme.GrassGreen
 import com.example.ui.theme.GrassGreenContainer
 import com.example.ui.theme.MinikTurquoise
@@ -352,6 +353,7 @@ fun AnimalsScreen(
                         rmsLevel = rmsLevel,
                         partialText = partialTranscript
                     )
+                    SpeechErrorBanner(speechState = speechState)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

@@ -65,6 +65,7 @@ import com.example.ui.components.KidVoiceButton
 import com.example.ui.components.ListeningWaveBar
 import com.example.ui.components.MinikSpeechCard
 import com.example.ui.components.MinikTopBar
+import com.example.ui.components.SpeechErrorBanner
 import com.example.ui.theme.CoralJoy
 import com.example.ui.theme.CoralJoyContainer
 import com.example.ui.theme.GrassGreen
@@ -480,6 +481,7 @@ fun SpeakingWordsScreen(
                     rmsLevel = rmsLevel,
                     partialText = partialTranscript
                 )
+                SpeechErrorBanner(speechState = speechState)
 
                 KidVoiceButton(
                     isListening = speechState is SpeechRecognitionState.Listening,
@@ -623,6 +625,7 @@ fun SpeakingWordsScreen(
                             rmsLevel = rmsLevel,
                             partialText = partialTranscript
                         )
+                        SpeechErrorBanner(speechState = speechState)
 
                         KidVoiceButton(
                             isListening = speechState is SpeechRecognitionState.Listening,

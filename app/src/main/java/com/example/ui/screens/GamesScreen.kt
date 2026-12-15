@@ -64,6 +64,7 @@ import com.example.ui.components.KidVoiceButton
 import com.example.ui.components.ListeningWaveBar
 import com.example.ui.components.MinikSpeechCard
 import com.example.ui.components.MinikTopBar
+import com.example.ui.components.SpeechErrorBanner
 import com.example.ui.theme.BerryPurple
 import com.example.ui.theme.GrassGreen
 import com.example.ui.theme.GrassGreenContainer
@@ -333,6 +334,7 @@ private fun GamePlayArena(
                         rmsLevel = rmsLevel,
                         partialText = partialTranscript
                     )
+                    SpeechErrorBanner(speechState = speechState)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -441,6 +443,7 @@ private fun GamePlayArena(
                         rmsLevel = rmsLevel,
                         partialText = partialTranscript
                     )
+                    SpeechErrorBanner(speechState = speechState)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -578,6 +581,7 @@ private fun GamePlayArena(
                         rmsLevel = rmsLevel,
                         partialText = partialTranscript
                     )
+                    SpeechErrorBanner(speechState = speechState)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -738,6 +742,7 @@ private fun GamePlayArena(
                         rmsLevel = rmsLevel,
                         partialText = partialTranscript
                     )
+                    SpeechErrorBanner(speechState = speechState)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),

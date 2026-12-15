@@ -3,9 +3,8 @@ package com.example.audio
 import android.content.Context
 import android.content.Intent
 import android.media.AudioAttributes
-import android.media.AudioFormat
-import android.media.AudioTrack
-import android.media.PlaybackParams
+import android.media.MediaPlayer
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -21,11 +20,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.min
@@ -45,15 +47,21 @@ class TurkishVoiceEngine(private val context: Context) {
 
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var ttsFailedPermanently = false
+    private var triedGoogleEngineFallback = false
+    private var triedDefaultAfterGoogleFailure = false
     private var pendingUtterance: Pair<String, (() -> Unit)?>? = null
     private val completionCallbacks = mutableMapOf<String, () -> Unit>()
+    private val utteranceTextMap = mutableMapOf<String, String>()
 
     private var speechRecognizer: SpeechRecognizer? = null
+    private var recognizerIsOnDevice = false
     private var activeResultCallback: ((String) -> Unit)? = null
     private var pendingListenRunnable: Runnable? = null
+    private var readyTimeoutRunnable: Runnable? = null
     private var speakingFallbackJob: Job? = null
-    private var audioPlayJob: Job? = null
-    private var activeAudioTrack: AudioTrack? = null
+    private var mediaPlayer: MediaPlayer? = null
+    private var mediaFallbackJob: Job? = null
 
     private val _isSpeaking = MutableStateFlow(false)
     val isSpeaking: StateFlow<Boolean> = _isSpeaking.asStateFlow()
@@ -67,85 +75,177 @@ class TurkishVoiceEngine(private val context: Context) {
     private val _partialTranscript = MutableStateFlow("")
     val partialTranscript: StateFlow<String> = _partialTranscript.asStateFlow()
 
+    private val _systemSpeechFallbackRequests = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+    val systemSpeechFallbackRequests: SharedFlow<Unit> = _systemSpeechFallbackRequests.asSharedFlow()
+
     init {
-        initTts()
+        initTts(enginePackage = null)
     }
 
-    private fun initTts() {
-        tts = TextToSpeech(context.applicationContext) { status ->
-            if (status == TextToSpeech.SUCCESS) {
-                val turkish = Locale.forLanguageTag("tr-TR")
-                val result = tts?.setLanguage(turkish)
-                if (result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) {
-                    Log.w(TAG, "Turkish TTS locale not fully available, using default fallback.")
+    private fun initTts(enginePackage: String?) {
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
+        ttsReady = false
+
+        val listener = TextToSpeech.OnInitListener { status ->
+            mainHandler.post {
+                val engine = tts ?: return@post
+                if (status == TextToSpeech.SUCCESS) {
+                    engine.setAudioAttributes(
+                        AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_MEDIA)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build()
+                    )
+                    val turkish = Locale.forLanguageTag("tr-TR")
+                    val result = engine.setLanguage(turkish)
+
+                    if ((result == TextToSpeech.LANG_MISSING_DATA || result == TextToSpeech.LANG_NOT_SUPPORTED) &&
+                        !triedGoogleEngineFallback &&
+                        enginePackage != GOOGLE_TTS_PACKAGE
+                    ) {
+                        triedGoogleEngineFallback = true
+                        Log.w(TAG, "Default TTS engine missing Turkish; trying Google TTS engine.")
+                        initTts(GOOGLE_TTS_PACKAGE)
+                        return@post
+                    }
+
+                    if (result != TextToSpeech.LANG_MISSING_DATA && result != TextToSpeech.LANG_NOT_SUPPORTED) {
+                        val bestVoice = try {
+                            engine.voices
+                                ?.filter { voice ->
+                                    voice.locale.language == "tr" &&
+                                        voice.features?.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED) != true
+                                }
+                                ?.sortedByDescending { voice ->
+                                    var score = voice.quality
+                                    if (!voice.isNetworkConnectionRequired) score += 200
+                                    if (voice.name.contains("female", ignoreCase = true) ||
+                                        voice.name.contains("tfs", ignoreCase = true) ||
+                                        voice.name.contains("tr-tr-x", ignoreCase = true)
+                                    ) {
+                                        score += 50
+                                    }
+                                    score
+                                }
+                                ?.firstOrNull()
+                        } catch (_: Exception) {
+                            null
+                        }
+                        if (bestVoice != null) {
+                            try {
+                                engine.voice = bestVoice
+                            } catch (_: Exception) {
+                            }
+                        }
+                    } else {
+                        Log.w(TAG, "Turkish TTS not installed on device; using default locale fallback.")
+                        try {
+                            engine.setLanguage(Locale.getDefault())
+                        } catch (_: Exception) {
+                        }
+                    }
+
+                    // Cheerful child character pitch & clear pace
+                    engine.setPitch(1.42f)
+                    engine.setSpeechRate(0.95f)
+                    engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                        override fun onStart(utteranceId: String?) {
+                            mainHandler.post {
+                                _isSpeaking.value = true
+                                speakingFallbackJob?.cancel()
+                                val textLen = utteranceId?.let { utteranceTextMap[it]?.length } ?: 40
+                                val watchdogMs = (textLen * 110L + 3500L).coerceIn(4500L, 16000L)
+                                speakingFallbackJob = scope.launch {
+                                    delay(watchdogMs)
+                                    if (_isSpeaking.value) {
+                                        _isSpeaking.value = false
+                                        utteranceId?.let { id ->
+                                            utteranceTextMap.remove(id)
+                                            completionCallbacks.remove(id)?.invoke()
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        override fun onDone(utteranceId: String?) {
+                            speakingFallbackJob?.cancel()
+                            mainHandler.post {
+                                _isSpeaking.value = false
+                                utteranceId?.let { id ->
+                                    utteranceTextMap.remove(id)
+                                    completionCallbacks.remove(id)?.invoke()
+                                }
+                            }
+                        }
+
+                        @Deprecated("Deprecated in Java")
+                        override fun onError(utteranceId: String?) {
+                            handleTtsError(utteranceId, -1)
+                        }
+
+                        override fun onError(utteranceId: String?, errorCode: Int) {
+                            handleTtsError(utteranceId, errorCode)
+                        }
+                    })
+                    ttsReady = true
+                    ttsFailedPermanently = false
+                    pendingUtterance?.let { (text, cb) ->
+                        pendingUtterance = null
+                        speakLocalTts(text, cb)
+                    }
+                } else if (!triedGoogleEngineFallback && enginePackage != GOOGLE_TTS_PACKAGE) {
+                    triedGoogleEngineFallback = true
+                    Log.w(TAG, "Default TTS init failed ($status); trying Google TTS engine.")
+                    initTts(GOOGLE_TTS_PACKAGE)
+                } else if (enginePackage == GOOGLE_TTS_PACKAGE && !triedDefaultAfterGoogleFailure) {
+                    triedDefaultAfterGoogleFailure = true
+                    Log.w(TAG, "Google TTS unavailable ($status); falling back to device default TTS engine.")
+                    initTts(null)
                 } else {
-                    // Prefer highest-quality offline/local Turkish voice without network requirement
-                    val bestVoice = tts?.voices
-                        ?.filter { it.locale.language == "tr" }
-                        ?.sortedByDescending { voice ->
-                            var score = voice.quality
-                            if (!voice.isNetworkConnectionRequired) score += 200
-                            if (voice.name.contains("female", ignoreCase = true) ||
-                                voice.name.contains("tfs", ignoreCase = true) ||
-                                voice.name.contains("tr-tr-x", ignoreCase = true)
-                            ) {
-                                score += 50
-                            }
-                            score
-                        }
-                        ?.firstOrNull()
-                    if (bestVoice != null) {
-                        tts?.voice = bestVoice
+                    Log.w(TAG, "TTS initialization failed permanently with status=$status")
+                    ttsFailedPermanently = true
+                    pendingUtterance?.let { (text, cb) ->
+                        pendingUtterance = null
+                        simulateSpeakingDuration(text, cb)
                     }
                 }
-                // Cheerful child character pitch & clear speaking pace for offline/fallback voice
-                tts?.setPitch(1.45f)
-                tts?.setSpeechRate(0.95f)
-                tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                    override fun onStart(utteranceId: String?) {
-                        speakingFallbackJob?.cancel()
-                        _isSpeaking.value = true
-                    }
-
-                    override fun onDone(utteranceId: String?) {
-                        speakingFallbackJob?.cancel()
-                        mainHandler.post {
-                            _isSpeaking.value = false
-                            utteranceId?.let { id ->
-                                completionCallbacks.remove(id)?.invoke()
-                            }
-                        }
-                    }
-
-                    @Deprecated("Deprecated in Java")
-                    override fun onError(utteranceId: String?) {
-                        speakingFallbackJob?.cancel()
-                        mainHandler.post {
-                            _isSpeaking.value = false
-                            utteranceId?.let { id ->
-                                completionCallbacks.remove(id)?.invoke()
-                            }
-                        }
-                    }
-
-                    override fun onError(utteranceId: String?, errorCode: Int) {
-                        speakingFallbackJob?.cancel()
-                        mainHandler.post {
-                            _isSpeaking.value = false
-                            utteranceId?.let { id ->
-                                completionCallbacks.remove(id)?.invoke()
-                            }
-                        }
-                    }
-                })
-                ttsReady = true
-                pendingUtterance?.let { (text, cb) ->
-                    pendingUtterance = null
-                    speakLocalTts(text, cb)
-                }
-            } else {
-                Log.w(TAG, "TTS initialization failed with status=$status")
             }
+        }
+
+        tts = if (enginePackage != null) {
+            TextToSpeech(context.applicationContext, listener, enginePackage)
+        } else {
+            TextToSpeech(context.applicationContext, listener)
+        }
+    }
+
+    private fun handleTtsError(utteranceId: String?, errorCode: Int) {
+        speakingFallbackJob?.cancel()
+        mainHandler.post {
+            Log.w(TAG, "TTS utterance error ($errorCode) for id=$utteranceId")
+            val text = utteranceId?.let { utteranceTextMap.remove(it) }
+            val cb = utteranceId?.let { completionCallbacks.remove(it) }
+            _isSpeaking.value = false
+            // Reset to default Turkish language without custom voice override if a specific voice failed
+            if (text != null && errorCode != -99) {
+                try {
+                    tts?.setLanguage(Locale.forLanguageTag("tr-TR"))
+                    val retryId = UUID.randomUUID().toString()
+                    if (cb != null) completionCallbacks[retryId] = cb
+                    val params = Bundle().apply {
+                        putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
+                    }
+                    tts?.speak(text, TextToSpeech.QUEUE_FLUSH, params, retryId)
+                    return@post
+                } catch (_: Exception) {
+                }
+            }
+            cb?.invoke()
         }
     }
 
@@ -159,122 +259,124 @@ class TurkishVoiceEngine(private val context: Context) {
         speakingFallbackJob?.cancel()
         stopAudioPlaybackOnly()
 
-        if (!ttsReady || tts == null) {
+        if (ttsFailedPermanently) {
             simulateSpeakingDuration(clean, onFinished)
             return
         }
 
+        if (!ttsReady || tts == null) {
+            // Queue until TextToSpeech finishes binding (~300ms on cold start) so first greeting actually speaks!
+            pendingUtterance = clean to onFinished
+            return
+        }
+
         val utteranceId = UUID.randomUUID().toString()
+        utteranceTextMap[utteranceId] = clean
         if (onFinished != null) {
             completionCallbacks[utteranceId] = onFinished
         }
 
-        val res = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, null, utteranceId)
+        val params = Bundle().apply {
+            putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, android.media.AudioManager.STREAM_MUSIC)
+        }
+        val res = tts?.speak(clean, TextToSpeech.QUEUE_FLUSH, params, utteranceId)
         if (res != TextToSpeech.SUCCESS) {
+            utteranceTextMap.remove(utteranceId)
             completionCallbacks.remove(utteranceId)
             simulateSpeakingDuration(clean, onFinished)
         } else {
-            // Safety timeout in case device/emulator TTS never fires onDone
-            speakingFallbackJob?.cancel()
+            _isSpeaking.value = true
+            // Safety timeout in case OEM TTS engine never calls onDone
             speakingFallbackJob = scope.launch {
-                _isSpeaking.value = true
-                val estimatedMs = (clean.length * 75L).coerceIn(1400L, 10000L)
+                val estimatedMs = (clean.length * 85L).coerceIn(2000L, 12000L)
                 delay(estimatedMs)
                 if (_isSpeaking.value) {
                     _isSpeaking.value = false
+                    utteranceTextMap.remove(utteranceId)
                     completionCallbacks.remove(utteranceId)?.invoke()
                 }
             }
         }
     }
 
-    fun playWavBytes(wavBytes: ByteArray, onFinished: (() -> Unit)? = null) {
+    fun playWavBytes(
+        wavBytes: ByteArray,
+        onPlaybackFailed: (() -> Unit)? = null,
+        onFinished: (() -> Unit)? = null
+    ) {
         stopSpeaking()
-        audioPlayJob = scope.launch {
-            _isSpeaking.value = true
-            val played = withContext(Dispatchers.IO) {
-                playPcmWavInternal(wavBytes)
-            }
-            _isSpeaking.value = false
-            if (played) {
-                onFinished?.invoke()
+        if (wavBytes.size < 44) {
+            if (onPlaybackFailed != null) {
+                onPlaybackFailed.invoke()
             } else {
                 onFinished?.invoke()
             }
+            return
         }
-    }
+        try {
+            val wavFile = File(context.cacheDir, "minik_tts_clip.wav")
+            wavFile.writeBytes(wavBytes)
 
-    private fun playPcmWavInternal(wavBytes: ByteArray): Boolean {
-        var track: AudioTrack? = null
-        return try {
-            // Skip 44-byte RIFF/WAV header if present; Gemini TTS returns 24kHz 16-bit mono PCM WAV
-            val headerSize = if (
-                wavBytes.size > 44 &&
-                wavBytes[0] == 'R'.code.toByte() &&
-                wavBytes[1] == 'I'.code.toByte() &&
-                wavBytes[2] == 'F'.code.toByte() &&
-                wavBytes[3] == 'F'.code.toByte()
-            ) 44 else 0
-
-            val pcmLength = wavBytes.size - headerSize
-            if (pcmLength <= 0) return false
-
-            val sampleRate = 24000
-            val minBuffer = AudioTrack.getMinBufferSize(
-                sampleRate,
-                AudioFormat.CHANNEL_OUT_MONO,
-                AudioFormat.ENCODING_PCM_16BIT
-            )
-            val bufferSize = maxOf(minBuffer, pcmLength)
-
-            track = AudioTrack.Builder()
-                .setAudioAttributes(
+            val player = MediaPlayer().apply {
+                setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
                         .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                         .build()
                 )
-                .setAudioFormat(
-                    AudioFormat.Builder()
-                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-                        .setSampleRate(sampleRate)
-                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
-                        .build()
-                )
-                .setBufferSizeInBytes(bufferSize)
-                .setTransferMode(AudioTrack.MODE_STATIC)
-                .build()
-
-            activeAudioTrack = track
-            track.write(wavBytes, headerSize, pcmLength)
-            try {
-                // Subtle childlike pitch lift without rushing speech tempo
-                track.playbackParams = PlaybackParams()
-                    .setPitch(1.18f)
-                    .setSpeed(0.98f)
-            } catch (_: Exception) {
-                // Fallback safely if device audio HAL rejects PlaybackParams
+                setDataSource(wavFile.absolutePath)
+                setOnCompletionListener { mp ->
+                    mediaFallbackJob?.cancel()
+                    mainHandler.post {
+                        _isSpeaking.value = false
+                        try {
+                            mp.release()
+                        } catch (_: Exception) {
+                        }
+                        if (mediaPlayer === mp) mediaPlayer = null
+                        onFinished?.invoke()
+                    }
+                }
+                setOnErrorListener { mp, what, extra ->
+                    Log.w(TAG, "MediaPlayer WAV error what=$what extra=$extra")
+                    mediaFallbackJob?.cancel()
+                    mainHandler.post {
+                        _isSpeaking.value = false
+                        try {
+                            mp.release()
+                        } catch (_: Exception) {
+                        }
+                        if (mediaPlayer === mp) mediaPlayer = null
+                        if (onPlaybackFailed != null) {
+                            onPlaybackFailed.invoke()
+                        } else {
+                            onFinished?.invoke()
+                        }
+                    }
+                    true
+                }
+                prepare()
+                start()
             }
-            track.play()
-            val durationMs = (pcmLength.toLong() * 1000L) / (sampleRate * 2L) + 140L
-            Thread.sleep(durationMs.coerceAtMost(15000L))
-            true
-        } catch (e: InterruptedException) {
-            Thread.currentThread().interrupt()
-            false
+            mediaPlayer = player
+            _isSpeaking.value = true
+            val durationMs = player.duration.toLong().coerceIn(800L, 15000L)
+            mediaFallbackJob = scope.launch {
+                delay(durationMs + 400L)
+                if (_isSpeaking.value && mediaPlayer === player) {
+                    stopAudioPlaybackOnly()
+                    _isSpeaking.value = false
+                    onFinished?.invoke()
+                }
+            }
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to play WAV audio", e)
-            false
-        } finally {
-            try {
-                track?.stop()
-            } catch (_: Exception) {
+            Log.w(TAG, "Failed to play WAV via MediaPlayer", e)
+            _isSpeaking.value = false
+            if (onPlaybackFailed != null) {
+                onPlaybackFailed.invoke()
+            } else {
+                onFinished?.invoke()
             }
-            try {
-                track?.release()
-            } catch (_: Exception) {
-            }
-            if (activeAudioTrack === track) activeAudioTrack = null
         }
     }
 
@@ -287,64 +389,156 @@ class TurkishVoiceEngine(private val context: Context) {
         speakingFallbackJob?.cancel()
         speakingFallbackJob = scope.launch {
             _isSpeaking.value = true
-            delay((text.length * 65L).coerceIn(1200L, 6000L))
+            delay((text.length * 65L).coerceIn(1200L, 5000L))
             _isSpeaking.value = false
             onFinished?.invoke()
         }
     }
 
     private fun stopAudioPlaybackOnly() {
-        audioPlayJob?.cancel()
-        audioPlayJob = null
+        mediaFallbackJob?.cancel()
+        mediaFallbackJob = null
         try {
-            activeAudioTrack?.stop()
-            activeAudioTrack?.release()
+            mediaPlayer?.stop()
         } catch (_: Exception) {
         }
-        activeAudioTrack = null
+        try {
+            mediaPlayer?.release()
+        } catch (_: Exception) {
+        }
+        mediaPlayer = null
     }
 
     fun stopSpeaking() {
+        pendingUtterance = null
         speakingFallbackJob?.cancel()
         completionCallbacks.clear()
+        utteranceTextMap.clear()
         stopAudioPlaybackOnly()
-        tts?.stop()
+        try {
+            tts?.stop()
+        } catch (_: Exception) {
+        }
         _isSpeaking.value = false
     }
 
     fun isSpeechRecognitionSupported(): Boolean {
-        return SpeechRecognizer.isRecognitionAvailable(context)
+        val onDeviceOk = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        return SpeechRecognizer.isRecognitionAvailable(context) || onDeviceOk || hasSystemSpeechActivity()
+    }
+
+    private fun hasSystemSpeechActivity(): Boolean {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        return intent.resolveActivity(context.packageManager) != null
+    }
+
+    fun deliverExternalSpeechResult(text: String) {
+        val clean = text.trim()
+        if (clean.isNotEmpty()) {
+            _rmsLevel.value = 0f
+            _partialTranscript.value = clean
+            _speechState.value = SpeechRecognitionState.Result(clean)
+            activeResultCallback?.invoke(clean)
+        } else {
+            _speechState.value = SpeechRecognitionState.Error("Seni tam duyamadım, tekrar dener misin?")
+        }
+    }
+
+    fun buildSystemSpeechIntent(): Intent {
+        return Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
+            putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "tr-TR")
+            putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
+            putExtra(RecognizerIntent.EXTRA_PROMPT, "Minik seni dinliyor...")
+            putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
+        }
     }
 
     fun startListening(onRecognized: (String) -> Unit) {
         val wasSpeaking = _isSpeaking.value
         stopSpeaking()
         pendingListenRunnable?.let { mainHandler.removeCallbacks(it) }
+        readyTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
         activeResultCallback = onRecognized
         _partialTranscript.value = ""
 
-        if (!SpeechRecognizer.isRecognitionAvailable(context)) {
-            _speechState.value = SpeechRecognitionState.Error(
-                "Bu cihazda ses tanıma servisi bulunamadı. Dokunarak devam edebilirsin!"
-            )
+        val bgAvailable = SpeechRecognizer.isRecognitionAvailable(context)
+        val onDeviceAvailable = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+
+        if (!bgAvailable && !onDeviceAvailable) {
+            if (hasSystemSpeechActivity()) {
+                _systemSpeechFallbackRequests.tryEmit(Unit)
+            } else {
+                _speechState.value = SpeechRecognitionState.Error(
+                    "Bu cihazda ses tanıma servisi bulunamadı. Dokunarak devam edebilirsin!"
+                )
+            }
             return
         }
 
         val startRunnable = Runnable {
             pendingListenRunnable = null
             try {
-                speechRecognizer?.cancel()
-                speechRecognizer?.destroy()
-                speechRecognizer = null
+                val useOnDevice = !bgAvailable && onDeviceAvailable
+                val recognizer = if (speechRecognizer != null && recognizerIsOnDevice == useOnDevice) {
+                    speechRecognizer!!.apply {
+                        try { cancel() } catch (_: Exception) {}
+                    }
+                } else {
+                    try {
+                        speechRecognizer?.destroy()
+                    } catch (_: Exception) {
+                    }
+                    recognizerIsOnDevice = useOnDevice
+                    if (bgAvailable) {
+                        SpeechRecognizer.createSpeechRecognizer(context)
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                        SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+                    } else {
+                        SpeechRecognizer.createSpeechRecognizer(context)
+                    }
+                }
 
-                val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
                 var resultDelivered = false
+                var readyReceived = false
+
+                val timeoutRunnable = Runnable {
+                    if (!readyReceived && !resultDelivered) {
+                        Log.w(TAG, "SpeechRecognizer bind timed out; switching to system speech dialog.")
+                        try {
+                            speechRecognizer?.cancel()
+                            speechRecognizer?.destroy()
+                        } catch (_: Exception) {
+                        }
+                        speechRecognizer = null
+                        if (hasSystemSpeechActivity()) {
+                            _speechState.value = SpeechRecognitionState.Idle
+                            _systemSpeechFallbackRequests.tryEmit(Unit)
+                        } else {
+                            _speechState.value = SpeechRecognitionState.Error(
+                                "Mikrofon hazırlanırken gecikti, lütfen tekrar bas!"
+                            )
+                        }
+                    }
+                }
+                readyTimeoutRunnable = timeoutRunnable
+                mainHandler.postDelayed(timeoutRunnable, 2200L)
+
                 recognizer.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
+                        readyReceived = true
+                        readyTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                        readyTimeoutRunnable = null
                         _speechState.value = SpeechRecognitionState.Listening
                     }
 
                     override fun onBeginningOfSpeech() {
+                        readyReceived = true
+                        readyTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                        readyTimeoutRunnable = null
                         _speechState.value = SpeechRecognitionState.Listening
                     }
 
@@ -361,9 +555,10 @@ class TurkishVoiceEngine(private val context: Context) {
                     }
 
                     override fun onError(error: Int) {
+                        readyTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                        readyTimeoutRunnable = null
                         _rmsLevel.value = 0f
                         val partial = _partialTranscript.value.trim()
-                        // Rescue partial speech if recognizer timed out right after child spoke a short word
                         if (!resultDelivered &&
                             partial.isNotEmpty() &&
                             (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
@@ -374,13 +569,27 @@ class TurkishVoiceEngine(private val context: Context) {
                             return
                         }
 
-                        if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) {
+                        val shouldFallbackToSystemDialog =
+                            error == SpeechRecognizer.ERROR_CLIENT ||
+                                error == SpeechRecognizer.ERROR_AUDIO ||
+                                error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE ||
+                                error == SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED ||
+                                error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY ||
+                                error == SpeechRecognizer.ERROR_SERVER_DISCONNECTED ||
+                                error == SpeechRecognizer.ERROR_TOO_MANY_REQUESTS
+
+                        if (shouldFallbackToSystemDialog) {
                             try {
                                 speechRecognizer?.cancel()
                                 speechRecognizer?.destroy()
                             } catch (_: Exception) {
                             }
                             speechRecognizer = null
+                            if (hasSystemSpeechActivity()) {
+                                _speechState.value = SpeechRecognitionState.Idle
+                                _systemSpeechFallbackRequests.tryEmit(Unit)
+                                return
+                            }
                         }
 
                         val msg = when (error) {
@@ -402,6 +611,9 @@ class TurkishVoiceEngine(private val context: Context) {
                     }
 
                     override fun onResults(results: Bundle?) {
+                        readyReceived = true
+                        readyTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                        readyTimeoutRunnable = null
                         _rmsLevel.value = 0f
                         if (resultDelivered) return
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
@@ -436,9 +648,9 @@ class TurkishVoiceEngine(private val context: Context) {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE, "tr-TR")
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "tr-TR")
+                    putExtra(RecognizerIntent.EXTRA_CALLING_PACKAGE, context.packageName)
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3500L)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L)
                     putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
                 }
@@ -446,12 +658,17 @@ class TurkishVoiceEngine(private val context: Context) {
                 recognizer.startListening(intent)
             } catch (e: Exception) {
                 Log.e(TAG, "SpeechRecognizer start failed", e)
-                _speechState.value = SpeechRecognitionState.Error("Mikrofon başlatılamadı, tekrar dene.")
+                readyTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+                readyTimeoutRunnable = null
+                if (hasSystemSpeechActivity()) {
+                    _systemSpeechFallbackRequests.tryEmit(Unit)
+                } else {
+                    _speechState.value = SpeechRecognitionState.Error("Mikrofon başlatılamadı, tekrar dene.")
+                }
             }
         }
         pendingListenRunnable = startRunnable
-        // Give audio output hardware ~240ms to release after TTS/WAV stops so mic never catches speaker echo or ERROR_AUDIO
-        val delayMs = if (wasSpeaking) 240L else 60L
+        val delayMs = if (wasSpeaking) 260L else 60L
         _speechState.value = SpeechRecognitionState.Listening
         mainHandler.postDelayed(startRunnable, delayMs)
     }
@@ -459,6 +676,8 @@ class TurkishVoiceEngine(private val context: Context) {
     fun stopListening() {
         pendingListenRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingListenRunnable = null
+        readyTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        readyTimeoutRunnable = null
         mainHandler.post {
             try {
                 speechRecognizer?.stopListening()
@@ -480,20 +699,31 @@ class TurkishVoiceEngine(private val context: Context) {
     fun release() {
         pendingListenRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingListenRunnable = null
+        readyTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
+        readyTimeoutRunnable = null
+        pendingUtterance = null
         speakingFallbackJob?.cancel()
         completionCallbacks.clear()
+        utteranceTextMap.clear()
         stopAudioPlaybackOnly()
         mainHandler.post {
-            speechRecognizer?.destroy()
+            try {
+                speechRecognizer?.destroy()
+            } catch (_: Exception) {
+            }
             speechRecognizer = null
         }
-        tts?.stop()
-        tts?.shutdown()
+        try {
+            tts?.stop()
+            tts?.shutdown()
+        } catch (_: Exception) {
+        }
         tts = null
     }
 
     companion object {
         private const val TAG = "TurkishVoiceEngine"
+        private const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
     }
 }
 

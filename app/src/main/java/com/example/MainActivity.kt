@@ -1,8 +1,10 @@
 package com.example
 
 import android.Manifest
+import android.app.Activity
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -103,8 +105,33 @@ fun MinikZekaApp(
 
     LaunchedEffect(currentRoute) {
         viewModel.setUsageTrackingPaused(currentRoute == Routes.PARENT_PANEL)
-        viewModel.clearSpeechState()
-        viewModel.stopSpeaking()
+    }
+
+    // System Voice Dialog fallback when OEM background SpeechRecognizer service is unavailable
+    val systemSpeechLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { activityResult ->
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            val spoken = activityResult.data
+                ?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
+                ?.firstOrNull { it.isNotBlank() }
+                .orEmpty()
+            viewModel.deliverExternalSpeechResult(spoken)
+        } else {
+            viewModel.clearSpeechState()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        viewModel.systemSpeechFallbackRequests.collect {
+            try {
+                systemSpeechLauncher.launch(viewModel.buildSystemSpeechIntent())
+            } catch (_: Exception) {
+                scope.launch {
+                    snackbarHostState.showSnackbar("Bu cihazda ses tanıma açılamadı. Dokunarak devam edebilirsin!")
+                }
+            }
+        }
     }
 
     // Mic Permission + Parental Consent Orchestration
@@ -189,19 +216,24 @@ fun MinikZekaApp(
                 }
 
                 composable(Routes.HOME) {
+                    fun navigateFromHome(route: String) {
+                        viewModel.stopSpeaking()
+                        viewModel.clearSpeechState()
+                        navController.navigate(route)
+                    }
                     HomeScreen(
                         progress = progress,
                         isOnline = isOnline,
                         isSpeaking = isSpeaking,
                         onSpeakMessage = { viewModel.speak(it) },
-                        onNumbersClick = { navController.navigate(Routes.NUMBERS) },
-                        onSpeakingClick = { navController.navigate(Routes.SPEAKING) },
-                        onColorsShapesClick = { navController.navigate(Routes.COLORS_SHAPES) },
-                        onAnimalsClick = { navController.navigate(Routes.ANIMALS) },
-                        onGamesClick = { navController.navigate(Routes.GAMES) },
-                        onTalkToMinikClick = { navController.navigate(Routes.TALK_MINIK) },
-                        onParentPanelClick = { navController.navigate(Routes.PARENT_PANEL) },
-                        onChangeAgeClick = { navController.navigate(Routes.AGE_SELECT) }
+                        onNumbersClick = { navigateFromHome(Routes.NUMBERS) },
+                        onSpeakingClick = { navigateFromHome(Routes.SPEAKING) },
+                        onColorsShapesClick = { navigateFromHome(Routes.COLORS_SHAPES) },
+                        onAnimalsClick = { navigateFromHome(Routes.ANIMALS) },
+                        onGamesClick = { navigateFromHome(Routes.GAMES) },
+                        onTalkToMinikClick = { navigateFromHome(Routes.TALK_MINIK) },
+                        onParentPanelClick = { navigateFromHome(Routes.PARENT_PANEL) },
+                        onChangeAgeClick = { navigateFromHome(Routes.AGE_SELECT) }
                     )
                 }
 
