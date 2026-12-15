@@ -57,10 +57,14 @@ import com.example.audio.TurkishSpeechMatcher
 import com.example.data.AnimalSoundKind
 import com.example.data.CurriculumCatalog
 import com.example.data.GameType
+import com.example.ui.components.BouncyEmoji
+import com.example.ui.components.ConfettiCelebrationOverlay
+import com.example.ui.components.FloatingMeadowBackground
 import com.example.ui.components.KidVoiceButton
 import com.example.ui.components.ListeningWaveBar
 import com.example.ui.components.MinikSpeechCard
 import com.example.ui.components.MinikTopBar
+import com.example.ui.theme.BerryPurple
 import com.example.ui.theme.GrassGreen
 import com.example.ui.theme.GrassGreenContainer
 import com.example.ui.theme.MinikTurquoise
@@ -100,19 +104,22 @@ fun GamesScreen(
     }
 
     if (selectedGame == null) {
-        Column(
+        Box(
             modifier = modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
         ) {
-            MinikTopBar(
-                title = "Eğitici Oyunlar",
-                stars = stars,
-                onBack = {
-                    onStopAllVoice()
-                    onBack()
-                }
-            )
+            FloatingMeadowBackground(tintColor = BerryPurple)
+
+            Column(modifier = Modifier.fillMaxSize()) {
+                MinikTopBar(
+                    title = "Eğitici Oyunlar",
+                    stars = stars,
+                    onBack = {
+                        onStopAllVoice()
+                        onBack()
+                    }
+                )
 
             Column(
                 modifier = Modifier
@@ -160,7 +167,7 @@ fun GamesScreen(
                                     color = Color.White
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text(game.emoji, fontSize = 28.sp)
+                                        BouncyEmoji(game.emoji, fontSize = 28.sp)
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
@@ -183,6 +190,7 @@ fun GamesScreen(
                         }
                     }
                 }
+            }
             }
         }
     } else {
@@ -247,16 +255,19 @@ private fun GamePlayArena(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        MinikTopBar(
-            title = game.title,
-            stars = stars,
-            onBack = onBackToHub
-        )
+        FloatingMeadowBackground(tintColor = game.accentColor)
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            MinikTopBar(
+                title = game.title,
+                stars = stars,
+                onBack = onBackToHub
+            )
 
         Column(
             modifier = Modifier
@@ -788,6 +799,12 @@ private fun GamePlayArena(
                 Text("Yeni Tur", style = MaterialTheme.typography.titleMedium)
             }
         }
+        }
+
+        ConfettiCelebrationOverlay(
+            visible = isCelebrating,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 

@@ -62,7 +62,7 @@ enum class MicPolicy(val id: String, val title: String, val subtitle: String) {
     );
 
     companion object {
-        fun fromId(id: String?): MicPolicy = entries.firstOrNull { it.id == id } ?: ONLY_SPEECH_AND_CHAT
+        fun fromId(id: String?): MicPolicy = entries.firstOrNull { it.id == id } ?: ALWAYS_ALLOWED
     }
 }
 

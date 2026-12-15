@@ -158,13 +158,9 @@ fun MinikZekaApp(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            val startDestination = remember {
-                if (progress.settings.hasCompletedOnboarding) Routes.HOME else Routes.WELCOME
-            }
-
             NavHost(
                 navController = navController,
-                startDestination = startDestination
+                startDestination = Routes.HOME
             ) {
                 composable(Routes.WELCOME) {
                     SplashWelcomeScreen(
@@ -173,7 +169,9 @@ fun MinikZekaApp(
                             viewModel.speak("Merhaba! Ben Minik. Birlikte sayıları ve kelimeleri eğlenerek öğrenelim!")
                         },
                         onContinueClick = {
-                            navController.navigate(Routes.AGE_SELECT)
+                            navController.navigate(Routes.HOME) {
+                                popUpTo(Routes.WELCOME) { inclusive = true }
+                            }
                         }
                     )
                 }
@@ -185,9 +183,7 @@ fun MinikZekaApp(
                         onSpeakPrompt = { viewModel.speak(it) },
                         onAgeSelected = { age ->
                             viewModel.selectAgeGroup(age)
-                            navController.navigate(Routes.HOME) {
-                                popUpTo(Routes.WELCOME) { inclusive = true }
-                            }
+                            navController.popBackStack()
                         }
                     )
                 }

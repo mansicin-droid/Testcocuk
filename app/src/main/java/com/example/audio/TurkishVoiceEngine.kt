@@ -50,6 +50,7 @@ class TurkishVoiceEngine(private val context: Context) {
 
     private var speechRecognizer: SpeechRecognizer? = null
     private var activeResultCallback: ((String) -> Unit)? = null
+    private var pendingListenRunnable: Runnable? = null
     private var speakingFallbackJob: Job? = null
     private var audioPlayJob: Job? = null
     private var activeAudioTrack: AudioTrack? = null
@@ -316,7 +317,9 @@ class TurkishVoiceEngine(private val context: Context) {
     }
 
     fun startListening(onRecognized: (String) -> Unit) {
+        val wasSpeaking = _isSpeaking.value
         stopSpeaking()
+        pendingListenRunnable?.let { mainHandler.removeCallbacks(it) }
         activeResultCallback = onRecognized
         _partialTranscript.value = ""
 
@@ -327,10 +330,15 @@ class TurkishVoiceEngine(private val context: Context) {
             return
         }
 
-        mainHandler.post {
+        val startRunnable = Runnable {
+            pendingListenRunnable = null
             try {
+                speechRecognizer?.cancel()
                 speechRecognizer?.destroy()
+                speechRecognizer = null
+
                 val recognizer = SpeechRecognizer.createSpeechRecognizer(context)
+                var resultDelivered = false
                 recognizer.setRecognitionListener(object : RecognitionListener {
                     override fun onReadyForSpeech(params: Bundle?) {
                         _speechState.value = SpeechRecognitionState.Listening
@@ -354,6 +362,27 @@ class TurkishVoiceEngine(private val context: Context) {
 
                     override fun onError(error: Int) {
                         _rmsLevel.value = 0f
+                        val partial = _partialTranscript.value.trim()
+                        // Rescue partial speech if recognizer timed out right after child spoke a short word
+                        if (!resultDelivered &&
+                            partial.isNotEmpty() &&
+                            (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
+                        ) {
+                            resultDelivered = true
+                            _speechState.value = SpeechRecognitionState.Result(partial)
+                            activeResultCallback?.invoke(partial)
+                            return
+                        }
+
+                        if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY || error == SpeechRecognizer.ERROR_CLIENT) {
+                            try {
+                                speechRecognizer?.cancel()
+                                speechRecognizer?.destroy()
+                            } catch (_: Exception) {
+                            }
+                            speechRecognizer = null
+                        }
+
                         val msg = when (error) {
                             SpeechRecognizer.ERROR_NO_MATCH,
                             SpeechRecognizer.ERROR_SPEECH_TIMEOUT ->
@@ -361,20 +390,25 @@ class TurkishVoiceEngine(private val context: Context) {
                             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS ->
                                 "Mikrofon izni gerekli."
                             SpeechRecognizer.ERROR_AUDIO ->
-                                "Mikrofon bağlantısında sorun oluştu."
+                                "Mikrofon sesini alamadı, lütfen tekrar basıp konuş."
+                            SpeechRecognizer.ERROR_RECOGNIZER_BUSY ->
+                                "Mikrofon hazırlanıyor, lütfen bir kez daha bas!"
                             SpeechRecognizer.ERROR_NETWORK,
                             SpeechRecognizer.ERROR_NETWORK_TIMEOUT ->
                                 "Ses tanıma için internet bağlantısı gerekiyor."
-                            else -> "Tekrar deneyelim mi?"
+                            else -> "Seni duyamadım, tekrar deneyelim mi?"
                         }
                         _speechState.value = SpeechRecognitionState.Error(msg)
                     }
 
                     override fun onResults(results: Bundle?) {
                         _rmsLevel.value = 0f
+                        if (resultDelivered) return
                         val matches = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                        val best = matches?.firstOrNull()?.trim().orEmpty()
+                        val best = matches?.firstOrNull { it.isNotBlank() }?.trim()
+                            ?: _partialTranscript.value.trim()
                         if (best.isNotEmpty()) {
+                            resultDelivered = true
                             _speechState.value = SpeechRecognitionState.Result(best)
                             activeResultCallback?.invoke(best)
                         } else {
@@ -387,9 +421,11 @@ class TurkishVoiceEngine(private val context: Context) {
                     override fun onPartialResults(partialResults: Bundle?) {
                         val partial = partialResults
                             ?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)
-                            ?.firstOrNull()
+                            ?.firstOrNull { it.isNotBlank() }
                             .orEmpty()
-                        _partialTranscript.value = partial
+                        if (partial.isNotBlank()) {
+                            _partialTranscript.value = partial
+                        }
                     }
 
                     override fun onEvent(eventType: Int, params: Bundle?) = Unit
@@ -402,8 +438,9 @@ class TurkishVoiceEngine(private val context: Context) {
                     putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "tr-TR")
                     putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
                     putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 5)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 1600L)
-                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 1400L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 3500L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 2600L)
+                    putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L)
                 }
                 _speechState.value = SpeechRecognitionState.Listening
                 recognizer.startListening(intent)
@@ -412,9 +449,16 @@ class TurkishVoiceEngine(private val context: Context) {
                 _speechState.value = SpeechRecognitionState.Error("Mikrofon başlatılamadı, tekrar dene.")
             }
         }
+        pendingListenRunnable = startRunnable
+        // Give audio output hardware ~240ms to release after TTS/WAV stops so mic never catches speaker echo or ERROR_AUDIO
+        val delayMs = if (wasSpeaking) 240L else 60L
+        _speechState.value = SpeechRecognitionState.Listening
+        mainHandler.postDelayed(startRunnable, delayMs)
     }
 
     fun stopListening() {
+        pendingListenRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingListenRunnable = null
         mainHandler.post {
             try {
                 speechRecognizer?.stopListening()
@@ -434,6 +478,8 @@ class TurkishVoiceEngine(private val context: Context) {
     }
 
     fun release() {
+        pendingListenRunnable?.let { mainHandler.removeCallbacks(it) }
+        pendingListenRunnable = null
         speakingFallbackJob?.cancel()
         completionCallbacks.clear()
         stopAudioPlaybackOnly()

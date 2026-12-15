@@ -17,10 +17,10 @@ private val Context.minikDataStore: DataStore<Preferences> by preferencesDataSto
 
 data class ParentSettings(
     val selectedAgeGroup: AgeGroup = AgeGroup.AGE_4_5,
-    val hasCompletedOnboarding: Boolean = false,
+    val hasCompletedOnboarding: Boolean = true,
     val totalStars: Int = 0,
     val dailyScreenLimitMinutes: Int = 30,
-    val micPolicy: MicPolicy = MicPolicy.ONLY_SPEECH_AND_CHAT,
+    val micPolicy: MicPolicy = MicPolicy.ALWAYS_ALLOWED,
     val micConsentGrantedByParent: Boolean = false,
     val maxUnlockedNumberStage: Int = 1 // 1..4 (10, 20, 50, 100)
 )
@@ -40,10 +40,10 @@ class ParentPreferencesRepository(private val context: Context) {
     val settingsFlow: Flow<ParentSettings> = context.minikDataStore.data.map { prefs ->
         ParentSettings(
             selectedAgeGroup = AgeGroup.fromId(prefs[Keys.AGE_GROUP]),
-            hasCompletedOnboarding = prefs[Keys.ONBOARDING_DONE] ?: false,
+            hasCompletedOnboarding = prefs[Keys.ONBOARDING_DONE] ?: true,
             totalStars = prefs[Keys.TOTAL_STARS] ?: 0,
             dailyScreenLimitMinutes = prefs[Keys.SCREEN_LIMIT_MINUTES] ?: 30,
-            micPolicy = MicPolicy.fromId(prefs[Keys.MIC_POLICY]),
+            micPolicy = prefs[Keys.MIC_POLICY]?.let { MicPolicy.fromId(it) } ?: MicPolicy.ALWAYS_ALLOWED,
             micConsentGrantedByParent = prefs[Keys.MIC_PARENT_CONSENT] ?: false,
             maxUnlockedNumberStage = prefs[Keys.MAX_NUMBER_STAGE] ?: 1
         )

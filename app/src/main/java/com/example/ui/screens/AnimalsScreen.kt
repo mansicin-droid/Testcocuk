@@ -53,6 +53,9 @@ import com.example.audio.SpeechRecognitionState
 import com.example.audio.TurkishSpeechMatcher
 import com.example.data.AnimalSoundKind
 import com.example.data.CurriculumCatalog
+import com.example.ui.components.BouncyEmoji
+import com.example.ui.components.ConfettiCelebrationOverlay
+import com.example.ui.components.FloatingMeadowBackground
 import com.example.ui.components.KidVoiceButton
 import com.example.ui.components.ListeningWaveBar
 import com.example.ui.components.MinikSpeechCard
@@ -183,19 +186,22 @@ fun AnimalsScreen(
         onDispose { onStopAllVoice() }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        MinikTopBar(
-            title = "Hayvanları Öğren",
-            stars = stars,
-            onBack = {
-                onStopAllVoice()
-                onBack()
-            }
-        )
+        FloatingMeadowBackground(tintColor = GrassGreen)
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            MinikTopBar(
+                title = "Hayvanları Öğren",
+                stars = stars,
+                onBack = {
+                    onStopAllVoice()
+                    onBack()
+                }
+            )
 
         Column(
             modifier = Modifier
@@ -281,7 +287,7 @@ fun AnimalsScreen(
                                     color = Color.White
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
-                                        Text(animal.emoji, fontSize = 38.sp)
+                                        BouncyEmoji(animal.emoji, fontSize = 38.sp)
                                     }
                                 }
                                 Spacer(modifier = Modifier.height(8.dp))
@@ -426,5 +432,11 @@ fun AnimalsScreen(
                 }
             }
         }
+        }
+
+        ConfettiCelebrationOverlay(
+            visible = isCelebrating,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }

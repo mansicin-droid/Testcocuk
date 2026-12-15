@@ -65,6 +65,9 @@ import com.example.audio.SpeechRecognitionState
 import com.example.audio.TurkishSpeechMatcher
 import com.example.data.CurriculumCatalog
 import com.example.data.NumberStage
+import com.example.ui.components.BouncyEmoji
+import com.example.ui.components.ConfettiCelebrationOverlay
+import com.example.ui.components.FloatingMeadowBackground
 import com.example.ui.components.KidVoiceButton
 import com.example.ui.components.ListeningWaveBar
 import com.example.ui.components.MinikSpeechCard
@@ -314,19 +317,22 @@ fun NumbersScreen(
         label = "num_celebrate"
     )
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        MinikTopBar(
-            title = "Sayıları Öğren",
-            stars = stars,
-            onBack = {
-                onStopAllVoice()
-                onBack()
-            }
-        )
+        FloatingMeadowBackground(tintColor = SkyBlue)
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            MinikTopBar(
+                title = "Sayıları Öğren",
+                stars = stars,
+                onBack = {
+                    onStopAllVoice()
+                    onBack()
+                }
+            )
 
         Column(
             modifier = Modifier
@@ -522,9 +528,10 @@ fun NumbersScreen(
                                             color = if (counted) GrassGreenContainer else SunnyAmberContainer
                                         ) {
                                             Box(contentAlignment = Alignment.Center) {
-                                                Text(
-                                                    text = if (counted) "✅" else "🍎",
-                                                    fontSize = 26.sp
+                                                BouncyEmoji(
+                                                    emoji = if (counted) "✅" else "🍎",
+                                                    fontSize = 26.sp,
+                                                    phaseOffsetMs = idx * 140
                                                 )
                                             }
                                         }
@@ -772,5 +779,11 @@ fun NumbersScreen(
                 }
             }
         }
+        }
+
+        ConfettiCelebrationOverlay(
+            visible = isCelebrating,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }

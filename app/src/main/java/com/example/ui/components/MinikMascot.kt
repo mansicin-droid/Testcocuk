@@ -50,6 +50,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -66,6 +68,9 @@ import com.example.ui.theme.MinikTurquoiseContainer
 import com.example.ui.theme.MinikTurquoiseDark
 import com.example.ui.theme.SunnyAmber
 import kotlinx.coroutines.delay
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 @Composable
 fun MinikMascot(
@@ -110,16 +115,36 @@ fun MinikMascot(
         label = "listen_wave"
     )
 
+    val headTilt by infinite.animateFloat(
+        initialValue = if (isSpeaking || isCelebrating) -4.5f else -1.5f,
+        targetValue = if (isSpeaking || isCelebrating) 4.5f else 1.5f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (isSpeaking) 480 else 2100, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "head_tilt"
+    )
+
+    val sparkleOrbit by infinite.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(6000, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sparkle_orbit"
+    )
+
     val celebrateScale by animateFloatAsState(
-        targetValue = if (isCelebrating) 1.08f else 1f,
-        animationSpec = spring(dampingRatio = 0.45f, stiffness = 320f),
+        targetValue = if (isCelebrating) 1.12f else 1f,
+        animationSpec = spring(dampingRatio = 0.4f, stiffness = 300f),
         label = "celebrate"
     )
 
     var isBlinking by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         while (true) {
-            delay(3300)
+            delay(3100)
             isBlinking = true
             delay(140)
             isBlinking = false
@@ -129,6 +154,9 @@ fun MinikMascot(
     Box(
         modifier = modifier
             .size(size)
+            .graphicsLayer {
+                rotationZ = headTilt
+            }
             .semantics { contentDescription = cd }
             .then(
                 if (onTap != null) {
@@ -143,27 +171,45 @@ fun MinikMascot(
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val w = this.size.width * celebrateScale
-            val h = this.size.height * celebrateScale
             val cx = this.size.width / 2f
             val cy = this.size.height / 2f + breathOffset
 
-            // Listening ripple rings around Minik
-            if (isListening) {
+            // Speaking or Listening animated ripple rings around Minik
+            if (isListening || isSpeaking || isCelebrating) {
                 val boost = rmsLevel.coerceIn(0f, 1f) * (w * 0.08f)
+                val ringColor = when {
+                    isCelebrating -> SunnyAmber
+                    isListening -> CoralJoy
+                    else -> MinikTurquoise
+                }
                 val r1 = w * (0.40f + listenWave * 0.14f) + boost
                 val r2 = w * (0.36f + ((listenWave + 0.5f) % 1f) * 0.14f) + boost
                 drawCircle(
-                    color = MinikTurquoise.copy(alpha = (1f - listenWave) * 0.35f),
+                    color = ringColor.copy(alpha = (1f - listenWave) * 0.42f),
                     radius = r1,
                     center = Offset(cx, cy),
-                    style = Stroke(width = w * 0.03f)
+                    style = Stroke(width = w * 0.032f)
                 )
                 drawCircle(
-                    color = SunnyAmber.copy(alpha = (1f - ((listenWave + 0.5f) % 1f)) * 0.35f),
+                    color = SunnyAmber.copy(alpha = (1f - ((listenWave + 0.5f) % 1f)) * 0.38f),
                     radius = r2,
                     center = Offset(cx, cy),
-                    style = Stroke(width = w * 0.025f)
+                    style = Stroke(width = w * 0.024f)
                 )
+            }
+
+            // Orbiting twinkling sparkles when speaking or celebrating
+            if (isSpeaking || isCelebrating) {
+                for (i in 0 until 3) {
+                    val angleRad = (sparkleOrbit + i * 120f) * PI / 180.0
+                    val sx = cx + (w * 0.43f * cos(angleRad)).toFloat()
+                    val sy = cy + (w * 0.43f * sin(angleRad)).toFloat()
+                    drawCircle(
+                        color = if (i % 2 == 0) SunnyAmber else CoralJoy,
+                        radius = w * 0.032f,
+                        center = Offset(sx, sy)
+                    )
+                }
             }
 
             // Soft glow halo
@@ -241,9 +287,29 @@ fun MinikMascot(
             drawCircle(Color(0xFFE6FFFC), radius = eyePatchR, center = Offset(cx - eyeOffsetX, eyeY))
             drawCircle(Color(0xFFE6FFFC), radius = eyePatchR, center = Offset(cx + eyeOffsetX, eyeY))
 
-            // Eyes (blink vs wide sparkling eyes)
+            // Eyes (happy curved arcs when celebrating, blink, or wide sparkling eyes)
             val pupilR = bodyR * 0.17f
-            if (isBlinking) {
+            if (isCelebrating) {
+                val arcW = pupilR * 1.15f
+                drawArc(
+                    color = InkSlate,
+                    startAngle = 195f,
+                    sweepAngle = 150f,
+                    useCenter = false,
+                    topLeft = Offset(cx - eyeOffsetX - arcW, eyeY - arcW * 0.6f),
+                    size = Size(arcW * 2f, arcW * 1.3f),
+                    style = Stroke(width = bodyR * 0.08f, cap = StrokeCap.Round)
+                )
+                drawArc(
+                    color = InkSlate,
+                    startAngle = 195f,
+                    sweepAngle = 150f,
+                    useCenter = false,
+                    topLeft = Offset(cx + eyeOffsetX - arcW, eyeY - arcW * 0.6f),
+                    size = Size(arcW * 2f, arcW * 1.3f),
+                    style = Stroke(width = bodyR * 0.08f, cap = StrokeCap.Round)
+                )
+            } else if (isBlinking) {
                 drawLine(
                     color = InkSlate,
                     start = Offset(cx - eyeOffsetX - pupilR, eyeY),

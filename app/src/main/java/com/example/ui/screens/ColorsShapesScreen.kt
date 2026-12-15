@@ -58,6 +58,9 @@ import com.example.audio.SpeechRecognitionState
 import com.example.audio.TurkishSpeechMatcher
 import com.example.data.CurriculumCatalog
 import com.example.data.ShapeKind
+import com.example.ui.components.BouncyEmoji
+import com.example.ui.components.ConfettiCelebrationOverlay
+import com.example.ui.components.FloatingMeadowBackground
 import com.example.ui.components.KidVoiceButton
 import com.example.ui.components.ListeningWaveBar
 import com.example.ui.components.MinikSpeechCard
@@ -201,19 +204,22 @@ fun ColorsShapesScreen(
         onDispose { onStopAllVoice() }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        MinikTopBar(
-            title = "Renkler & Şekiller",
-            stars = stars,
-            onBack = {
-                onStopAllVoice()
-                onBack()
-            }
-        )
+        FloatingMeadowBackground()
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            MinikTopBar(
+                title = "Renkler & Şekiller",
+                stars = stars,
+                onBack = {
+                    onStopAllVoice()
+                    onBack()
+                }
+            )
 
         Column(
             modifier = Modifier
@@ -313,7 +319,7 @@ fun ColorsShapesScreen(
                                             .background(item.color),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text(item.emoji, fontSize = 26.sp)
+                                        BouncyEmoji(item.emoji, fontSize = 26.sp)
                                     }
                                     Spacer(modifier = Modifier.height(8.dp))
                                     Text(
@@ -533,6 +539,12 @@ fun ColorsShapesScreen(
                 }
             }
         }
+        }
+
+        ConfettiCelebrationOverlay(
+            visible = isCelebrating,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }
 

@@ -58,6 +58,9 @@ import androidx.compose.ui.unit.sp
 import com.example.audio.SpeechRecognitionState
 import com.example.audio.TurkishSpeechMatcher
 import com.example.data.CurriculumCatalog
+import com.example.ui.components.BouncyEmoji
+import com.example.ui.components.ConfettiCelebrationOverlay
+import com.example.ui.components.FloatingMeadowBackground
 import com.example.ui.components.KidVoiceButton
 import com.example.ui.components.ListeningWaveBar
 import com.example.ui.components.MinikSpeechCard
@@ -268,19 +271,22 @@ fun SpeakingWordsScreen(
         }
     }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colorScheme.background)
     ) {
-        MinikTopBar(
-            title = "Konuşmayı Öğren",
-            stars = stars,
-            onBack = {
-                onStopAllVoice()
-                onBack()
-            }
-        )
+        FloatingMeadowBackground(tintColor = CoralJoy)
+
+        Column(modifier = Modifier.fillMaxSize()) {
+            MinikTopBar(
+                title = "Konuşmayı Öğren",
+                stars = stars,
+                onBack = {
+                    onStopAllVoice()
+                    onBack()
+                }
+            )
 
         Column(
             modifier = Modifier
@@ -384,7 +390,7 @@ fun SpeakingWordsScreen(
                                 color = word.accentColor.copy(alpha = 0.14f)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
-                                    Text(text = word.emoji, fontSize = 58.sp)
+                                    BouncyEmoji(emoji = word.emoji, fontSize = 58.sp)
                                 }
                             }
                             Spacer(modifier = Modifier.height(12.dp))
@@ -506,7 +512,7 @@ fun SpeakingWordsScreen(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.spacedBy(14.dp)
                     ) {
-                        Text(currentSentence.emoji, fontSize = 58.sp)
+                        BouncyEmoji(currentSentence.emoji, fontSize = 58.sp)
 
                         Surface(
                             shape = RoundedCornerShape(22.dp),
@@ -652,5 +658,11 @@ fun SpeakingWordsScreen(
                 }
             }
         }
+        }
+
+        ConfettiCelebrationOverlay(
+            visible = isCelebrating,
+            modifier = Modifier.fillMaxSize()
+        )
     }
 }

@@ -1,5 +1,11 @@
 package com.example.ui.components
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -32,9 +38,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
@@ -168,10 +176,22 @@ fun KidVoiceButton(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val infinite = rememberInfiniteTransition(label = "voice_btn_pulse")
+    val pulse by infinite.animateFloat(
+        initialValue = 1f,
+        targetValue = if (isListening) 1.045f else 1.02f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(if (isListening) 550 else 1400, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "pulse"
+    )
+
     Button(
         onClick = onClick,
         enabled = enabled,
         modifier = modifier
+            .scale(if (enabled) pulse else 1f)
             .height(64.dp)
             .minimumInteractiveComponentSize()
             .testTag("kid_voice_button"),
@@ -180,7 +200,7 @@ fun KidVoiceButton(
             containerColor = if (isListening) CoralJoy else MinikTurquoise,
             contentColor = Color.White
         ),
-        elevation = ButtonDefaults.buttonElevation(defaultElevation = 4.dp)
+        elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
     ) {
         Icon(
             imageVector = if (isListening) Icons.Rounded.Stop else Icons.Rounded.Mic,
@@ -205,25 +225,34 @@ fun BadgeCelebrationDialog(
         shape = RoundedCornerShape(32.dp),
         containerColor = MaterialTheme.colorScheme.surface,
         title = {
-            Column(
+            Box(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally
+                contentAlignment = Alignment.Center
             ) {
-                Image(
-                    painter = painterResource(id = R.drawable.img_reward_star_trophy),
-                    contentDescription = stringResource(R.string.reward_trophy_cd),
-                    modifier = Modifier
-                        .size(128.dp)
-                        .clip(RoundedCornerShape(24.dp)),
-                    contentScale = ContentScale.Crop
+                ConfettiCelebrationOverlay(
+                    visible = true,
+                    modifier = Modifier.matchParentSize()
                 )
-                Spacer(modifier = Modifier.height(10.dp))
-                Text(
-                    text = "Yeni Rozet Kazandın!",
-                    style = MaterialTheme.typography.headlineMedium,
-                    color = MinikTurquoiseDark,
-                    textAlign = TextAlign.Center
-                )
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Image(
+                        painter = painterResource(id = R.drawable.img_reward_star_trophy),
+                        contentDescription = stringResource(R.string.reward_trophy_cd),
+                        modifier = Modifier
+                            .size(134.dp)
+                            .clip(RoundedCornerShape(24.dp)),
+                        contentScale = ContentScale.Crop
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Text(
+                        text = "Yeni Rozet Kazandın!",
+                        style = MaterialTheme.typography.headlineMedium,
+                        color = MinikTurquoiseDark,
+                        textAlign = TextAlign.Center
+                    )
+                }
             }
         },
         text = {
