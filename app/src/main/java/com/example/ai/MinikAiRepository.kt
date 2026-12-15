@@ -197,7 +197,7 @@ class MinikAiRepository {
             text(
                 text = clean,
                 speechMetadata = SpeechMetadata(
-                    style = "playful, cheerful, sweet 6-year-old Turkish child character voice, bright, expressive, and speaking clearly"
+                    style = "very cute, high-pitched, bubbly 5-year-old Turkish little child character voice, cheerful, playful, warm, and speaking very clearly"
                 )
             )
         }
@@ -360,7 +360,7 @@ class MinikAiRepository {
             systemInstruction = content {
                 text(
                     buildSystemInstruction(ageGroup).parts.joinToString("\n") +
-                        "\nÖNEMLİ: Daima Türkçe konuş ve Türkçe cevap ver. Tatlı, neşeli ve sevimli bir çocuk sesi tonuyla konuş; çocuğun sözünü kesme, sabırla dinle."
+                        "\nÖNEMLİ: Daima Türkçe konuş ve Türkçe cevap ver. 5 yaşında çok tatlı, ince sesli, cıvıl cıvıl ve neşeli bir çocuk karakteri gibi konuş; çocuğun sözünü kesme, sabırla dinle."
                 )
             }
         )

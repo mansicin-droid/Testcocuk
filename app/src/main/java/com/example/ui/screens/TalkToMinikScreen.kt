@@ -78,12 +78,14 @@ fun TalkToMinikScreen(
     rmsLevel: Float,
     partialTranscript: String,
     canUseMic: Boolean,
+    isAutoListenReady: Boolean,
     chatMessages: List<ChatMessage>,
     chatAiState: ChatAiUiState,
     liveVoiceState: LiveVoiceUiState,
-    onSpeak: (String) -> Unit,
+    onSpeak: (text: String, onFinished: (() -> Unit)?) -> Unit,
+    onStopAllVoice: () -> Unit,
     onRequestMicListen: (onRecognized: (String) -> Unit) -> Unit,
-    onSendChatMessage: (String) -> Unit,
+    onSendChatMessage: (text: String, onFinishedSpeaking: (() -> Unit)?) -> Unit,
     onToggleLiveVoice: () -> Unit,
     onStopLiveVoice: () -> Unit,
     onBack: () -> Unit,
@@ -99,6 +101,28 @@ fun TalkToMinikScreen(
         "Yeni bir kelime öğret"
     )
 
+    var isScreenActive by remember { mutableStateOf(true) }
+
+    fun sendAndAutoReopenMic(spokenText: String) {
+        lateinit var loopListen: () -> Unit
+        loopListen = {
+            if (isScreenActive && isAutoListenReady && liveVoiceState == LiveVoiceUiState.Idle) {
+                onRequestMicListen { nextSpoken ->
+                    onSendChatMessage(nextSpoken) { loopListen() }
+                }
+            }
+        }
+        onSendChatMessage(spokenText) { loopListen() }
+    }
+
+    LaunchedEffect(Unit) {
+        onSpeak("Merhaba! Ben Minik. Benimle konuşmak için söylemen yeterli, seni dinliyorum!") {
+            if (isScreenActive && isAutoListenReady && liveVoiceState == LiveVoiceUiState.Idle) {
+                onRequestMicListen { spoken -> sendAndAutoReopenMic(spoken) }
+            }
+        }
+    }
+
     LaunchedEffect(chatMessages.size, chatAiState) {
         if (chatMessages.isNotEmpty()) {
             listState.animateScrollToItem(chatMessages.lastIndex)
@@ -107,6 +131,8 @@ fun TalkToMinikScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            isScreenActive = false
+            onStopAllVoice()
             onStopLiveVoice()
         }
     }
@@ -122,6 +148,7 @@ fun TalkToMinikScreen(
             title = "Minik ile Konuş",
             stars = stars,
             onBack = {
+                onStopAllVoice()
                 onStopLiveVoice()
                 onBack()
             }
@@ -156,7 +183,7 @@ fun TalkToMinikScreen(
                         rmsLevel = rmsLevel,
                         size = 132.dp,
                         onTap = {
-                            chatMessages.lastOrNull { it.isFromMinik }?.let { onSpeak(it.text) }
+                            chatMessages.lastOrNull { it.isFromMinik }?.let { onSpeak(it.text, null) }
                         }
                     )
 
@@ -241,7 +268,7 @@ fun TalkToMinikScreen(
                             },
                             modifier = Modifier
                                 .widthIn(max = 520.dp)
-                                .clickable(enabled = msg.isFromMinik) { onSpeak(msg.text) }
+                                .clickable(enabled = msg.isFromMinik) { onSpeak(msg.text, null) }
                         ) {
                             Text(
                                 text = msg.text,
@@ -315,7 +342,7 @@ fun TalkToMinikScreen(
                         modifier = Modifier
                             .testTag("quick_topic_${topic.hashCode()}")
                             .clip(RoundedCornerShape(50))
-                            .clickable { onSendChatMessage(topic) },
+                            .clickable { sendAndAutoReopenMic(topic) },
                         shape = RoundedCornerShape(50),
                         color = MaterialTheme.colorScheme.surface,
                         tonalElevation = 2.dp
@@ -338,7 +365,7 @@ fun TalkToMinikScreen(
                 labelListening = "Seni Dinliyorum...",
                 onClick = {
                     onRequestMicListen { spoken ->
-                        onSendChatMessage(spoken)
+                        sendAndAutoReopenMic(spoken)
                     }
                 },
                 modifier = Modifier.fillMaxWidth()
@@ -364,7 +391,7 @@ fun TalkToMinikScreen(
                 IconButton(
                     onClick = {
                         if (typedInput.isNotBlank()) {
-                            onSendChatMessage(typedInput)
+                            sendAndAutoReopenMic(typedInput)
                             typedInput = ""
                         }
                     },

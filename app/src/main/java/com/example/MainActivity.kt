@@ -135,12 +135,22 @@ fun MinikZekaApp(
     }
 
     // Mic Permission + Parental Consent Orchestration
+    var hasAudioPerm by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.RECORD_AUDIO
+            ) == PackageManager.PERMISSION_GRANTED
+        )
+    }
+    var hasPromptedMicOnLaunch by remember { mutableStateOf(false) }
     var pendingMicAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var showParentMicConsentDialog by remember { mutableStateOf(false) }
 
     val micPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        hasAudioPerm = granted
         if (granted) {
             pendingMicAction?.invoke()
         } else {
@@ -149,6 +159,20 @@ fun MinikZekaApp(
             }
         }
         pendingMicAction = null
+    }
+
+    LaunchedEffect(progress.settings.micConsentGrantedByParent) {
+        if (!hasAudioPerm && !hasPromptedMicOnLaunch && progress.settings.micConsentGrantedByParent) {
+            hasPromptedMicOnLaunch = true
+            micPermissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    fun isMicAutoListenReady(isChatOrSpeakingModule: Boolean): Boolean {
+        return hasAudioPerm &&
+            progress.settings.micConsentGrantedByParent &&
+            viewModel.canUseMicFor(isChatOrSpeakingModule) &&
+            viewModel.voiceEngine.isSpeechRecognitionSupported()
     }
 
     fun requestMicAction(isChatOrSpeakingModule: Boolean, action: () -> Unit) {
@@ -163,11 +187,12 @@ fun MinikZekaApp(
             showParentMicConsentDialog = true
             return
         }
-        val hasAudioPerm = ContextCompat.checkSelfPermission(
+        val permGrantedNow = ContextCompat.checkSelfPermission(
             context,
             Manifest.permission.RECORD_AUDIO
         ) == PackageManager.PERMISSION_GRANTED
-        if (hasAudioPerm) {
+        hasAudioPerm = permGrantedNow
+        if (permGrantedNow) {
             action()
         } else {
             pendingMicAction = action
@@ -246,7 +271,7 @@ fun MinikZekaApp(
                         rmsLevel = rmsLevel,
                         partialTranscript = partialTranscript,
                         canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = true),
-                        isAutoListenReady = viewModel.isMicReadyWithoutPrompt(isChatOrSpeakingModule = true),
+                        isAutoListenReady = isMicAutoListenReady(isChatOrSpeakingModule = true),
                         onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
                         onStopAllVoice = {
                             viewModel.stopSpeaking()
@@ -275,7 +300,7 @@ fun MinikZekaApp(
                         rmsLevel = rmsLevel,
                         partialTranscript = partialTranscript,
                         canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = true),
-                        isAutoListenReady = viewModel.isMicReadyWithoutPrompt(isChatOrSpeakingModule = true),
+                        isAutoListenReady = isMicAutoListenReady(isChatOrSpeakingModule = true),
                         onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
                         onStopAllVoice = {
                             viewModel.stopSpeaking()
@@ -304,7 +329,7 @@ fun MinikZekaApp(
                         rmsLevel = rmsLevel,
                         partialTranscript = partialTranscript,
                         canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = false),
-                        isAutoListenReady = viewModel.isMicReadyWithoutPrompt(isChatOrSpeakingModule = false),
+                        isAutoListenReady = isMicAutoListenReady(isChatOrSpeakingModule = false),
                         onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
                         onStopAllVoice = {
                             viewModel.stopSpeaking()
@@ -333,7 +358,7 @@ fun MinikZekaApp(
                         rmsLevel = rmsLevel,
                         partialTranscript = partialTranscript,
                         canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = false),
-                        isAutoListenReady = viewModel.isMicReadyWithoutPrompt(isChatOrSpeakingModule = false),
+                        isAutoListenReady = isMicAutoListenReady(isChatOrSpeakingModule = false),
                         onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
                         onStopAllVoice = {
                             viewModel.stopSpeaking()
@@ -363,7 +388,7 @@ fun MinikZekaApp(
                         rmsLevel = rmsLevel,
                         partialTranscript = partialTranscript,
                         canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = false),
-                        isAutoListenReady = viewModel.isMicReadyWithoutPrompt(isChatOrSpeakingModule = false),
+                        isAutoListenReady = isMicAutoListenReady(isChatOrSpeakingModule = false),
                         onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
                         onStopAllVoice = {
                             viewModel.stopSpeaking()
@@ -391,16 +416,23 @@ fun MinikZekaApp(
                         rmsLevel = rmsLevel,
                         partialTranscript = partialTranscript,
                         canUseMic = viewModel.canUseMicFor(isChatOrSpeakingModule = true),
+                        isAutoListenReady = isMicAutoListenReady(isChatOrSpeakingModule = true),
                         chatMessages = chatMessages,
                         chatAiState = chatAiState,
                         liveVoiceState = liveVoiceState,
-                        onSpeak = { viewModel.speak(it) },
+                        onSpeak = { text, onFinished -> viewModel.speak(text, onFinished = onFinished) },
+                        onStopAllVoice = {
+                            viewModel.stopSpeaking()
+                            viewModel.stopSpeechCapture()
+                        },
                         onRequestMicListen = { onRecognized ->
                             requestMicAction(isChatOrSpeakingModule = true) {
                                 viewModel.startSpeechCapture(onRecognized)
                             }
                         },
-                        onSendChatMessage = { viewModel.sendChatMessageToMinik(it) },
+                        onSendChatMessage = { text, onDone ->
+                            viewModel.sendChatMessageToMinik(text, onFinishedSpeaking = onDone)
+                        },
                         onToggleLiveVoice = {
                             requestMicAction(isChatOrSpeakingModule = true) {
                                 viewModel.toggleLiveVoiceConversation()
@@ -439,11 +471,12 @@ fun MinikZekaApp(
             onApprove = {
                 showParentMicConsentDialog = false
                 viewModel.grantParentMicConsent(true)
-                val hasAudioPerm = ContextCompat.checkSelfPermission(
+                val permGrantedNow = ContextCompat.checkSelfPermission(
                     context,
                     Manifest.permission.RECORD_AUDIO
                 ) == PackageManager.PERMISSION_GRANTED
-                if (hasAudioPerm) {
+                hasAudioPerm = permGrantedNow
+                if (permGrantedNow) {
                     pendingMicAction?.invoke()
                     pendingMicAction = null
                 } else {

@@ -57,6 +57,7 @@ class TurkishVoiceEngine(private val context: Context) {
     private var speechRecognizer: SpeechRecognizer? = null
     private var recognizerIsOnDevice = false
     private var activeResultCallback: ((String) -> Unit)? = null
+    private var silentRetryCount = 0
     private var pendingListenRunnable: Runnable? = null
     private var readyTimeoutRunnable: Runnable? = null
     private var speakingFallbackJob: Job? = null
@@ -149,9 +150,9 @@ class TurkishVoiceEngine(private val context: Context) {
                         }
                     }
 
-                    // Cheerful child character pitch & clear pace
-                    engine.setPitch(1.42f)
-                    engine.setSpeechRate(0.95f)
+                    // Distinctly cute, high-pitched cheerful child character voice
+                    engine.setPitch(1.72f)
+                    engine.setSpeechRate(0.97f)
                     engine.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                         override fun onStart(utteranceId: String?) {
                             mainHandler.post {
@@ -235,6 +236,8 @@ class TurkishVoiceEngine(private val context: Context) {
             if (text != null && errorCode != -99) {
                 try {
                     tts?.setLanguage(Locale.forLanguageTag("tr-TR"))
+                    tts?.setPitch(1.72f)
+                    tts?.setSpeechRate(0.97f)
                     val retryId = UUID.randomUUID().toString()
                     if (cb != null) completionCallbacks[retryId] = cb
                     val params = Bundle().apply {
@@ -356,6 +359,10 @@ class TurkishVoiceEngine(private val context: Context) {
                     true
                 }
                 prepare()
+                try {
+                    playbackParams = playbackParams.setPitch(1.16f).setSpeed(1.02f)
+                } catch (_: Exception) {
+                }
                 start()
             }
             mediaPlayer = player
@@ -436,6 +443,7 @@ class TurkishVoiceEngine(private val context: Context) {
     fun deliverExternalSpeechResult(text: String) {
         val clean = text.trim()
         if (clean.isNotEmpty()) {
+            silentRetryCount = 0
             _rmsLevel.value = 0f
             _partialTranscript.value = clean
             _speechState.value = SpeechRecognitionState.Result(clean)
@@ -457,6 +465,16 @@ class TurkishVoiceEngine(private val context: Context) {
     }
 
     fun startListening(onRecognized: (String) -> Unit) {
+        startListeningInternal(onRecognized = onRecognized, resetRetryCounter = true)
+    }
+
+    private fun startListeningInternal(
+        onRecognized: (String) -> Unit,
+        resetRetryCounter: Boolean
+    ) {
+        if (resetRetryCounter) {
+            silentRetryCount = 0
+        }
         val wasSpeaking = _isSpeaking.value
         stopSpeaking()
         pendingListenRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -564,8 +582,25 @@ class TurkishVoiceEngine(private val context: Context) {
                             (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT)
                         ) {
                             resultDelivered = true
+                            silentRetryCount = 0
                             _speechState.value = SpeechRecognitionState.Result(partial)
                             activeResultCallback?.invoke(partial)
+                            return
+                        }
+
+                        // If a young child hesitated or wasn't heard clearly, gently prompt and auto-reopen mic!
+                        val cb = activeResultCallback
+                        if ((error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) &&
+                            cb != null &&
+                            silentRetryCount < MAX_SILENT_RETRIES
+                        ) {
+                            silentRetryCount++
+                            _speechState.value = SpeechRecognitionState.Listening
+                            speakLocalTts("Seni tam duyamadım tatlım, bir daha söyle!") {
+                                if (activeResultCallback === cb) {
+                                    startListeningInternal(onRecognized = cb, resetRetryCounter = false)
+                                }
+                            }
                             return
                         }
 
@@ -621,12 +656,24 @@ class TurkishVoiceEngine(private val context: Context) {
                             ?: _partialTranscript.value.trim()
                         if (best.isNotEmpty()) {
                             resultDelivered = true
+                            silentRetryCount = 0
                             _speechState.value = SpeechRecognitionState.Result(best)
                             activeResultCallback?.invoke(best)
                         } else {
-                            _speechState.value = SpeechRecognitionState.Error(
-                                "Seni tam anlayamadım, tekrar dener misin?"
-                            )
+                            val cb = activeResultCallback
+                            if (cb != null && silentRetryCount < MAX_SILENT_RETRIES) {
+                                silentRetryCount++
+                                _speechState.value = SpeechRecognitionState.Listening
+                                speakLocalTts("Seni tam anlayamadım tatlım, tekrar söyler misin?") {
+                                    if (activeResultCallback === cb) {
+                                        startListeningInternal(onRecognized = cb, resetRetryCounter = false)
+                                    }
+                                }
+                            } else {
+                                _speechState.value = SpeechRecognitionState.Error(
+                                    "Seni tam anlayamadım, tekrar dener misin?"
+                                )
+                            }
                         }
                     }
 
@@ -674,6 +721,7 @@ class TurkishVoiceEngine(private val context: Context) {
     }
 
     fun stopListening() {
+        activeResultCallback = null
         pendingListenRunnable?.let { mainHandler.removeCallbacks(it) }
         pendingListenRunnable = null
         readyTimeoutRunnable?.let { mainHandler.removeCallbacks(it) }
@@ -691,6 +739,8 @@ class TurkishVoiceEngine(private val context: Context) {
     }
 
     fun clearSpeechState() {
+        activeResultCallback = null
+        silentRetryCount = 0
         _speechState.value = SpeechRecognitionState.Idle
         _partialTranscript.value = ""
         _rmsLevel.value = 0f
@@ -724,6 +774,7 @@ class TurkishVoiceEngine(private val context: Context) {
     companion object {
         private const val TAG = "TurkishVoiceEngine"
         private const val GOOGLE_TTS_PACKAGE = "com.google.android.tts"
+        private const val MAX_SILENT_RETRIES = 3
     }
 }
 

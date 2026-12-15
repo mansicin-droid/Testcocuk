@@ -220,6 +220,55 @@ fun NumbersScreen(
         }
     }
 
+    var handleQuizSpeechRef: ((String) -> Unit)? = null
+
+    fun handleQuizSpeech(spoken: String) {
+        if (isTransitioning) return
+        lastHeard = spoken
+        val parsed = TurkishSpeechMatcher.extractNumber(spoken)
+        val ok = parsed == quizTarget
+        if (ok) {
+            isTransitioning = true
+            isCelebrating = true
+            onNumberLearned(quizTarget)
+            val praise = "Aferin! Tam $quizTarget tane var! Yeni soruya geçiyoruz!"
+            minikMessage = praise
+            onEvaluateWithMinik(
+                "Sayı sayma oyunu",
+                "$quizTarget",
+                spoken,
+                true,
+                praise,
+                { minikMessage = it },
+                {
+                    scope.launch {
+                        delay(450L)
+                        isTransitioning = false
+                        // trigger new quiz round via callback
+                        handleQuizSpeechRef?.invoke("__NEXT__")
+                    }
+                }
+            )
+        } else {
+            isCelebrating = false
+            val gentle = "Sen '$spoken' dedin. Birlikte sayalım, doğru cevap $quizTarget! Şimdi sen '$quizTarget' de!"
+            minikMessage = gentle
+            onEvaluateWithMinik(
+                "Sayı sayma oyunu",
+                "$quizTarget",
+                spoken,
+                false,
+                gentle,
+                { minikMessage = it },
+                {
+                    if (isAutoListenReady && activeTab == NumbersTab.VOICE_QUIZ && !isTransitioning) {
+                        onRequestMicListen(::handleQuizSpeech)
+                    }
+                }
+            )
+        }
+    }
+
     fun startQuizRound(autoListenAfter: Boolean = true) {
         val maxQuiz = when {
             maxUnlockedStage >= 2 -> 12
@@ -236,54 +285,15 @@ fun NumbersScreen(
         val q = "Burada kaç tane var? Sayıp sesli söyle veya rakama dokun!"
         minikMessage = q
         onSpeak(q) {
-            if (autoListenAfter && isAutoListenReady && activeTab == NumbersTab.VOICE_QUIZ) {
-                onRequestMicListen { spoken ->
-                    lastHeard = spoken
-                    val parsed = TurkishSpeechMatcher.extractNumber(spoken)
-                    val ok = parsed == quizTarget
-                    if (ok) {
-                        isTransitioning = true
-                        isCelebrating = true
-                        onNumberLearned(quizTarget)
-                        val praise = "Aferin! Tam $quizTarget tane var! Yeni soruya geçiyoruz!"
-                        minikMessage = praise
-                        onEvaluateWithMinik(
-                            "Sayı sayma oyunu",
-                            "$quizTarget",
-                            spoken,
-                            true,
-                            praise,
-                            { minikMessage = it },
-                            {
-                                scope.launch {
-                                    delay(450L)
-                                    startQuizRound(autoListenAfter = true)
-                                }
-                            }
-                        )
-                    } else {
-                        isCelebrating = false
-                        val gentle = "Sen '$spoken' dedin. Birlikte sayalım, doğru cevap $quizTarget! Tekrar dene."
-                        minikMessage = gentle
-                        onSpeak(gentle) {
-                            if (isAutoListenReady && activeTab == NumbersTab.VOICE_QUIZ) {
-                                onRequestMicListen { retrySpoken ->
-                                    if (TurkishSpeechMatcher.extractNumber(retrySpoken) == quizTarget) {
-                                        isCelebrating = true
-                                        onNumberLearned(quizTarget)
-                                        onSpeak("Aferin! Doğru bildin!") {
-                                            scope.launch {
-                                                delay(400L)
-                                                startQuizRound(autoListenAfter = true)
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+            if (autoListenAfter && isAutoListenReady && activeTab == NumbersTab.VOICE_QUIZ && !isTransitioning) {
+                onRequestMicListen(::handleQuizSpeech)
             }
+        }
+    }
+
+    handleQuizSpeechRef = { signal ->
+        if (signal == "__NEXT__") {
+            startQuizRound(autoListenAfter = true)
         }
     }
 
@@ -723,44 +733,7 @@ fun NumbersScreen(
                     labelIdle = "Sesli Cevap Ver",
                     labelListening = "Sayıyı Söyle...",
                     onClick = {
-                        onRequestMicListen { spoken ->
-                            val parsed = TurkishSpeechMatcher.extractNumber(spoken)
-                            val ok = parsed == quizTarget
-                            if (ok) {
-                                isTransitioning = true
-                                isCelebrating = true
-                                onNumberLearned(quizTarget)
-                                val praise = "Aferin! $quizTarget dediğini duydum! Yeni soruya geçiyoruz!"
-                                minikMessage = praise
-                                onEvaluateWithMinik(
-                                    "Sayı sayma oyunu",
-                                    "$quizTarget",
-                                    spoken,
-                                    true,
-                                    praise,
-                                    { minikMessage = it },
-                                    {
-                                        scope.launch {
-                                            delay(450L)
-                                            startQuizRound(autoListenAfter = true)
-                                        }
-                                    }
-                                )
-                            } else {
-                                isCelebrating = false
-                                val retry = "Sen '$spoken' dedin. Burada $quizTarget tane var, tekrar deneyelim!"
-                                minikMessage = retry
-                                onEvaluateWithMinik(
-                                    "Sayı sayma oyunu",
-                                    "$quizTarget",
-                                    spoken,
-                                    false,
-                                    retry,
-                                    { minikMessage = it },
-                                    null
-                                )
-                            }
-                        }
+                        onRequestMicListen(::handleQuizSpeech)
                     },
                     modifier = Modifier.fillMaxWidth()
                 )

@@ -304,7 +304,10 @@ class MinikViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun sendChatMessageToMinik(userText: String) {
+    fun sendChatMessageToMinik(
+        userText: String,
+        onFinishedSpeaking: (() -> Unit)? = null
+    ) {
         val trimmed = userText.trim()
         if (trimmed.isEmpty()) return
 
@@ -323,7 +326,7 @@ class MinikViewModel(application: Application) : AndroidViewModel(application) {
                 isFromMinik = true,
                 text = offlineReply
             )
-            speak(offlineReply)
+            speak(offlineReply, onFinished = onFinishedSpeaking)
             return
         }
 
@@ -347,7 +350,7 @@ class MinikViewModel(application: Application) : AndroidViewModel(application) {
                     text = finalText
                 )
                 _chatAiState.value = ChatAiUiState.Idle
-                speak(finalText)
+                speak(finalText, onFinished = onFinishedSpeaking)
                 recordLearned("chat_${System.currentTimeMillis() / 60000}", "word", "Sohbet", awardStar = true)
             } catch (e: TimeoutCancellationException) {
                 Log.e(TAG, "Chat timed out", e)

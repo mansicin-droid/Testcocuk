@@ -297,19 +297,25 @@ private fun GamePlayArena(
                         val other = (1..9).filter { it != target }.shuffled().take(2)
                         (other + target).shuffled()
                     }
+                    fun handleCountObjectsSpeech(spoken: String) {
+                        if (isTransitioning) return
+                        if (TurkishSpeechMatcher.extractNumber(spoken) == target) {
+                            celebrateAndAdvance("Aferin! Tam $target tane var!")
+                        } else {
+                            minikMessage = "Sen '$spoken' dedin. Burada $target tane var! Şimdi sen '$target' de!"
+                            onSpeak(minikMessage) {
+                                if (isAutoListenReady && !isTransitioning) {
+                                    onRequestMicListen(::handleCountObjectsSpeech)
+                                }
+                            }
+                        }
+                    }
                     LaunchedEffect(roundSeed) {
                         isCelebrating = false
                         minikMessage = "Resimde kaç tane var? Sayıp söyle veya rakama dokun!"
                         onSpeak(minikMessage) {
                             if (isAutoListenReady && !isTransitioning) {
-                                onRequestMicListen { spoken ->
-                                    if (TurkishSpeechMatcher.extractNumber(spoken) == target) {
-                                        celebrateAndAdvance("Aferin! Tam $target tane var!")
-                                    } else {
-                                        minikMessage = "Sen '$spoken' dedin. Burada $target tane var!"
-                                        onSpeak(minikMessage, null)
-                                    }
-                                }
+                                onRequestMicListen(::handleCountObjectsSpeech)
                             }
                         }
                     }
@@ -362,6 +368,15 @@ private fun GamePlayArena(
                             }
                         }
                     }
+
+                    KidVoiceButton(
+                        isListening = speechState is SpeechRecognitionState.Listening,
+                        enabled = canUseMic && !isTransitioning,
+                        labelIdle = "Kaç Tane Olduğunu Söyle",
+                        labelListening = "Dinliyorum...",
+                        onClick = { onRequestMicListen(::handleCountObjectsSpeech) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 GameType.FIND_NUMBER -> {
@@ -411,19 +426,25 @@ private fun GamePlayArena(
                         val other = CurriculumCatalog.colors.filter { it.id != target.id }.shuffled().take(2)
                         (other + target).shuffled()
                     }
+                    fun handleWhichColorSpeech(spoken: String) {
+                        if (isTransitioning) return
+                        if (TurkishSpeechMatcher.matchesWord(spoken, target.name)) {
+                            celebrateAndAdvance("Aferin! Bu renk ${target.name}!")
+                        } else {
+                            minikMessage = "Sen '$spoken' dedin. Bu renk ${target.name}! Hadi '${target.name}' de!"
+                            onSpeak(minikMessage) {
+                                if (isAutoListenReady && !isTransitioning) {
+                                    onRequestMicListen(::handleWhichColorSpeech)
+                                }
+                            }
+                        }
+                    }
                     LaunchedEffect(roundSeed) {
                         isCelebrating = false
                         minikMessage = "Bu daire hangi renk? Söyle veya dokun!"
                         onSpeak(minikMessage) {
                             if (isAutoListenReady && !isTransitioning) {
-                                onRequestMicListen { spoken ->
-                                    if (TurkishSpeechMatcher.matchesWord(spoken, target.name)) {
-                                        celebrateAndAdvance("Aferin! Bu renk ${target.name}!")
-                                    } else {
-                                        minikMessage = "Sen '$spoken' dedin. Bu renk ${target.name}!"
-                                        onSpeak(minikMessage, null)
-                                    }
-                                }
+                                onRequestMicListen(::handleWhichColorSpeech)
                             }
                         }
                     }
@@ -471,6 +492,15 @@ private fun GamePlayArena(
                             }
                         }
                     }
+
+                    KidVoiceButton(
+                        isListening = speechState is SpeechRecognitionState.Listening,
+                        enabled = canUseMic && !isTransitioning,
+                        labelIdle = "Rengi Söyle",
+                        labelListening = "Dinliyorum...",
+                        onClick = { onRequestMicListen(::handleWhichColorSpeech) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 GameType.GUESS_ANIMAL -> {
@@ -479,11 +509,28 @@ private fun GamePlayArena(
                         val other = CurriculumCatalog.animals.filter { it.id != target.id }.shuffled().take(2)
                         (other + target).shuffled()
                     }
+                    fun handleGuessAnimalSpeech(spoken: String) {
+                        if (isTransitioning) return
+                        if (TurkishSpeechMatcher.matchesWord(spoken, target.name)) {
+                            celebrateAndAdvance("Aferin! Bu bir ${target.name}!")
+                        } else {
+                            minikMessage = "Sen '$spoken' dedin. Bu hayvan ${target.name}! Hadi '${target.name}' de!"
+                            onSpeak(minikMessage) {
+                                if (isAutoListenReady && !isTransitioning) {
+                                    onRequestMicListen(::handleGuessAnimalSpeech)
+                                }
+                            }
+                        }
+                    }
                     LaunchedEffect(roundSeed) {
                         isCelebrating = false
                         minikMessage = "Sesi dinle! '${target.soundWord}' diyen hayvan hangisi?"
                         onPlayAnimalSound(target.soundKind)
-                        onSpeak("Sesi dinle ve hayvanı bul!", null)
+                        onSpeak("Sesi dinle ve hayvanı söyle!") {
+                            if (isAutoListenReady && !isTransitioning) {
+                                onRequestMicListen(::handleGuessAnimalSpeech)
+                            }
+                        }
                     }
 
                     Button(
@@ -495,6 +542,13 @@ private fun GamePlayArena(
                         Spacer(modifier = Modifier.width(8.dp))
                         Text("Sesi Tekrar Dinle", style = MaterialTheme.typography.titleMedium)
                     }
+
+                    ListeningWaveBar(
+                        isListening = speechState is SpeechRecognitionState.Listening,
+                        rmsLevel = rmsLevel,
+                        partialText = partialTranscript
+                    )
+                    SpeechErrorBanner(speechState = speechState)
 
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -531,11 +585,35 @@ private fun GamePlayArena(
                             }
                         }
                     }
+
+                    KidVoiceButton(
+                        isListening = speechState is SpeechRecognitionState.Listening,
+                        enabled = canUseMic && !isTransitioning,
+                        labelIdle = "Hayvanı Söyle",
+                        labelListening = "Dinliyorum...",
+                        onClick = { onRequestMicListen(::handleGuessAnimalSpeech) },
+                        modifier = Modifier.fillMaxWidth()
+                    )
                 }
 
                 GameType.COMPLETE_WORD -> {
                     val template = remember(roundSeed) { CurriculumCatalog.sentences.random() }
                     var filledWord by remember(roundSeed) { mutableStateOf<String?>(null) }
+
+                    fun handleCompleteWordSpeech(spoken: String) {
+                        if (isTransitioning) return
+                        if (TurkishSpeechMatcher.matchesWord(spoken, template.correctWord)) {
+                            filledWord = template.correctWord
+                            celebrateAndAdvance("Aferin! '${template.fullSentence}'!")
+                        } else {
+                            minikMessage = "Sen '$spoken' dedin. Bu cümlede '${template.correctWord}' olacak! Hadi '${template.correctWord}' de!"
+                            onSpeak(minikMessage) {
+                                if (isAutoListenReady && !isTransitioning) {
+                                    onRequestMicListen(::handleCompleteWordSpeech)
+                                }
+                            }
+                        }
+                    }
 
                     LaunchedEffect(roundSeed) {
                         isCelebrating = false
@@ -543,15 +621,7 @@ private fun GamePlayArena(
                         minikMessage = "${template.prefix} ... ${template.suffix} Sence hangisi: $choicesSpoken?"
                         onSpeak(minikMessage) {
                             if (isAutoListenReady && !isTransitioning) {
-                                onRequestMicListen { spoken ->
-                                    if (TurkishSpeechMatcher.matchesWord(spoken, template.correctWord)) {
-                                        filledWord = template.correctWord
-                                        celebrateAndAdvance("Aferin! '${template.fullSentence}'!")
-                                    } else {
-                                        minikMessage = "Sen '$spoken' dedin. Bu cümlede '${template.correctWord}' olacak!"
-                                        onSpeak(minikMessage, null)
-                                    }
-                                }
+                                onRequestMicListen(::handleCompleteWordSpeech)
                             }
                         }
                     }
@@ -627,17 +697,7 @@ private fun GamePlayArena(
                         enabled = canUseMic && !isTransitioning,
                         labelIdle = "Eksik Kelimeyi Söyle",
                         labelListening = "Dinliyorum...",
-                        onClick = {
-                            onRequestMicListen { spoken ->
-                                if (TurkishSpeechMatcher.matchesWord(spoken, template.correctWord)) {
-                                    filledWord = template.correctWord
-                                    celebrateAndAdvance("Aferin! '${template.fullSentence}'!")
-                                } else {
-                                    minikMessage = "Sen '$spoken' dedin. Doğru kelime '${template.correctWord}'!"
-                                    onSpeak(minikMessage, null)
-                                }
-                            }
-                        },
+                        onClick = { onRequestMicListen(::handleCompleteWordSpeech) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
@@ -718,21 +778,29 @@ private fun GamePlayArena(
                     }
                     val q = questions[roundSeed % questions.size]
 
+                    fun handleVoiceQuizSpeech(spoken: String) {
+                        if (isTransitioning) return
+                        val ok = TurkishSpeechMatcher.matchesWord(spoken, q.second) ||
+                            (q.second == "5" && TurkishSpeechMatcher.extractNumber(spoken) == 5)
+                        if (ok) {
+                            celebrateAndAdvance("Aferin! '${q.second}' diyerek doğru bildin!")
+                        } else {
+                            isCelebrating = false
+                            minikMessage = "Sen '$spoken' dedin! Doğru cevap ${q.second}. Hadi '${q.second}' de!"
+                            onSpeak(minikMessage) {
+                                if (isAutoListenReady && !isTransitioning) {
+                                    onRequestMicListen(::handleVoiceQuizSpeech)
+                                }
+                            }
+                        }
+                    }
+
                     LaunchedEffect(roundSeed) {
                         isCelebrating = false
                         minikMessage = q.first
                         onSpeak(q.first) {
                             if (isAutoListenReady && !isTransitioning) {
-                                onRequestMicListen { spoken ->
-                                    val ok = TurkishSpeechMatcher.matchesWord(spoken, q.second) ||
-                                        (q.second == "5" && TurkishSpeechMatcher.extractNumber(spoken) == 5)
-                                    if (ok) {
-                                        celebrateAndAdvance("Aferin! '${q.second}' diyerek doğru bildin!")
-                                    } else {
-                                        minikMessage = "Sen '$spoken' dedin! Doğru cevap ${q.second}."
-                                        onSpeak(minikMessage, null)
-                                    }
-                                }
+                                onRequestMicListen(::handleVoiceQuizSpeech)
                             }
                         }
                     }
@@ -772,19 +840,7 @@ private fun GamePlayArena(
                         enabled = canUseMic && !isTransitioning,
                         labelIdle = "Sesli Yarış!",
                         labelListening = "Cevabını Söyle...",
-                        onClick = {
-                            onRequestMicListen { spoken ->
-                                val ok = TurkishSpeechMatcher.matchesWord(spoken, q.second) ||
-                                    (q.second == "5" && TurkishSpeechMatcher.extractNumber(spoken) == 5)
-                                if (ok) {
-                                    celebrateAndAdvance("Aferin! '${q.second}' diyerek kazandın!")
-                                } else {
-                                    isCelebrating = false
-                                    minikMessage = "Sen '$spoken' dedin! Doğru cevap ${q.second}."
-                                    onSpeak(minikMessage, null)
-                                }
-                            }
-                        },
+                        onClick = { onRequestMicListen(::handleVoiceQuizSpeech) },
                         modifier = Modifier.fillMaxWidth()
                     )
                 }

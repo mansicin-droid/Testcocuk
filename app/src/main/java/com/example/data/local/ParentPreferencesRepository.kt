@@ -21,7 +21,7 @@ data class ParentSettings(
     val totalStars: Int = 0,
     val dailyScreenLimitMinutes: Int = 30,
     val micPolicy: MicPolicy = MicPolicy.ALWAYS_ALLOWED,
-    val micConsentGrantedByParent: Boolean = false,
+    val micConsentGrantedByParent: Boolean = true,
     val maxUnlockedNumberStage: Int = 1 // 1..4 (10, 20, 50, 100)
 )
 
@@ -44,7 +44,7 @@ class ParentPreferencesRepository(private val context: Context) {
             totalStars = prefs[Keys.TOTAL_STARS] ?: 0,
             dailyScreenLimitMinutes = prefs[Keys.SCREEN_LIMIT_MINUTES] ?: 30,
             micPolicy = prefs[Keys.MIC_POLICY]?.let { MicPolicy.fromId(it) } ?: MicPolicy.ALWAYS_ALLOWED,
-            micConsentGrantedByParent = prefs[Keys.MIC_PARENT_CONSENT] ?: false,
+            micConsentGrantedByParent = prefs[Keys.MIC_PARENT_CONSENT] ?: true,
             maxUnlockedNumberStage = prefs[Keys.MAX_NUMBER_STAGE] ?: 1
         )
     }
